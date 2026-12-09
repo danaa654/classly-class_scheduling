@@ -102,10 +102,10 @@ const ghostChipAt = (d, s) => ghostChips.find((x) => x.d === d && x.s === s);
         </div>
 
         <!-- Login card, centered in the viewport. Only scrolls internally on very short screens -->
-        <div class="relative z-10 flex h-full w-full overflow-y-auto px-6 pb-6 pt-20">
+        <div class="relative z-10 flex h-full w-full overflow-y-auto overflow-x-hidden px-6 pb-6 pt-20">
             <div class="m-auto w-full max-w-md sm:max-w-lg">
                 <AuthFlipCard initial-face="login" :is-dark="isDark" :login-status="status" />
             </div>
         </div>
     </div>
-</template> 
+</template>

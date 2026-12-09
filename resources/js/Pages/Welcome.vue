@@ -177,6 +177,7 @@ const fireflies = Array.from({ length: 22 }, (_, i) => ({
 
             <!-- ============ HERO (powder-blue gradient card) ============ -->
             <div
+                id="home"
                 data-section="hero"
                 data-parallax
                 class="relative overflow-hidden bg-gradient-to-br lg:aspect-[1824/862]"
@@ -234,27 +235,33 @@ const fireflies = Array.from({ length: 22 }, (_, i) => ({
                         <!-- min-w-0 lets the brand group shrink instead of pushing the
                              theme toggle / Sign In off the edge on narrow phones. -->
                         <div class="flex min-w-0 items-center gap-2 sm:gap-2.5">
-                            <img src="/logo.png" alt="CLASSLY" class="h-9 w-9 shrink-0 rounded-lg bg-white/90 object-contain p-1" />
+                            <img src="/logo.png" alt="CLASSLY" class="nav-logo h-9 w-9 shrink-0 rounded-lg bg-white object-contain p-1 shadow-md ring-1 ring-[#0F172A]/10" />
                             <span class="shrink-0 text-base font-extrabold tracking-tight sm:text-lg" style="font-family: 'Baloo 2', 'Inter', sans-serif;"><span style="color: #1B2CC1;">CLASS</span><span class="text-red-500">LY</span></span>
                             <template v-if="schoolBranding.name">
-                                <span class="hidden h-5 w-px shrink-0 sm:block" :class="isDark ? 'bg-white/30' : 'bg-[#0F172A]/20'"></span>
-                                <span class="hidden min-w-0 truncate text-[11px] font-medium uppercase tracking-wide sm:block" :class="isDark ? 'text-white/80' : 'text-[#0F172A]/70'">{{ schoolBranding.name }}</span>
+                                <span class="hidden h-5 w-px shrink-0 sm:block" :class="isDark ? 'bg-white/50' : 'bg-[#0F172A]/40'"></span>
+                                <span class="hidden min-w-0 truncate text-[11px] font-semibold uppercase tracking-wide sm:block" :class="isDark ? 'text-white' : 'text-[#0F172A]'">{{ schoolBranding.name }}</span>
                             </template>
                         </div>
 
                         <div class="hidden items-center gap-8 text-sm font-medium md:flex" :class="isDark ? 'text-white/90' : 'text-[#0F172A]/80'">
                             <a
-                                href="#features"
+                                href="#home"
                                 class="nav-link transition-colors"
-                                :class="[isDark ? 'hover:text-white' : 'hover:text-[#0284C7]', activeSection === 'features' ? (isDark ? 'text-white' : 'text-[#0284C7]') : '']"
-                                :aria-current="activeSection === 'features' ? 'location' : undefined"
-                            >Features</a>
+                                :class="[isDark ? 'hover:text-white' : 'hover:text-[#0284C7]', activeSection === 'hero' ? (isDark ? 'text-white' : 'text-[#0284C7]') : '']"
+                                :aria-current="activeSection === 'hero' ? 'location' : undefined"
+                            >Home</a>
                             <a
                                 href="#about"
                                 class="nav-link transition-colors"
                                 :class="[isDark ? 'hover:text-white' : 'hover:text-[#0284C7]', activeSection === 'about' ? (isDark ? 'text-white' : 'text-[#0284C7]') : '']"
                                 :aria-current="activeSection === 'about' ? 'location' : undefined"
                             >About</a>
+                            <a
+                                href="#features"
+                                class="nav-link transition-colors"
+                                :class="[isDark ? 'hover:text-white' : 'hover:text-[#0284C7]', activeSection === 'features' ? (isDark ? 'text-white' : 'text-[#0284C7]') : '']"
+                                :aria-current="activeSection === 'features' ? 'location' : undefined"
+                            >Features</a>
                         </div>
 
                         <div class="flex shrink-0 items-center gap-2 sm:gap-3">
@@ -597,4 +604,4 @@ html.hide-scrollbar {
 html.hide-scrollbar::-webkit-scrollbar {
     display: none;
 }
-</style>    
+</style>

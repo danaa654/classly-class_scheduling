@@ -35,20 +35,47 @@ class ChatController extends Controller
     private const UNSEND_WINDOW_MINUTES = 60;
 
     /**
+     * Roles allowed to use messaging — both to open the chatbox and to
+     * appear in someone else's contact list. A login whose only role is
+     * Faculty (My Schedule only) is deliberately NOT here.
+     */
+    public const CHAT_ROLES = ['Administrator', 'Registrar', 'Dean', 'Assistant Dean', 'OIC'];
+
+    public static function canChat(?User $user): bool
+    {
+        return $user !== null && $user->hasAnyRole(self::CHAT_ROLES);
+    }
+
+    /**
+     * Server-side gate for every endpoint. The widget is also hidden in
+     * the UI for other accounts, but that is only a convenience — this
+     * is the boundary.
+     */
+    private function requireChatAccess(Request $request): void
+    {
+        if (! self::canChat($request->user())) {
+            throw new AccessDeniedHttpException('Messaging is only available to Administrator, Registrar, Dean, Assistant Dean and OIC accounts.');
+        }
+    }
+
+    /**
      * Everyone this user can message — all other Active system users —
      * with their existing thread's last message and unread count.
      *
-     * Faculty are intentionally absent: they are data records, not
-     * logins (see the Faculty module), so there is nobody on the other
-     * end of such a thread.
+     * Faculty-only logins are intentionally absent: messaging is for
+     * Administrator, Registrar, Dean, Assistant Dean and OIC accounts
+     * only (a Dean who is also a faculty member still qualifies via the
+     * Dean role).
      */
     public function contacts(Request $request): JsonResponse
     {
+        $this->requireChatAccess($request);
         $user = $request->user();
 
         $others = User::query()
-            ->where('id', '!=', $user->id)
-            ->where('status', 'Active')
+            ->role(self::CHAT_ROLES)
+            ->where('users.id', '!=', $user->id)
+            ->where('users.status', 'Active')
             ->with('college:id,name')
             ->get(['id', 'name', 'first_name', 'middle_name', 'last_name', 'suffix', 'profile_photo_path', 'college_id']);
 
@@ -104,6 +131,10 @@ class ChatController extends Controller
      */
     public function unreadCount(Request $request): JsonResponse
     {
+        if (! self::canChat($request->user())) {
+            return response()->json(['unread_count' => 0]);
+        }
+
         return response()->json([
             'unread_count' => $this->unreadCountFor($request->user()->id),
         ]);
@@ -115,10 +146,12 @@ class ChatController extends Controller
      */
     public function open(Request $request, User $user): JsonResponse
     {
+        $this->requireChatAccess($request);
         $me = $request->user();
 
         abort_if($user->id === $me->id, 422, 'You cannot start a conversation with yourself.');
         abort_if($user->status !== 'Active', 422, 'That user is not active.');
+        abort_unless(self::canChat($user), 422, 'That user cannot use messaging.');
 
         $conversation = Conversation::betweenUsers($me->id, $user->id);
 
@@ -151,6 +184,7 @@ class ChatController extends Controller
      */
     public function messages(Request $request, Conversation $conversation): JsonResponse
     {
+        $this->requireChatAccess($request);
         $me = $request->user();
         $this->authorizeParticipant($conversation, $me->id);
 
@@ -188,8 +222,17 @@ class ChatController extends Controller
      */
     public function store(Request $request, Conversation $conversation): JsonResponse
     {
+        $this->requireChatAccess($request);
         $me = $request->user();
         $this->authorizeParticipant($conversation, $me->id);
+
+        // Older threads with an account that is no longer eligible (e.g. a
+        // Faculty-only login) are read-only: nothing new can be sent.
+        abort_unless(
+            $conversation->participants()->get()->every(fn (User $participant) => self::canChat($participant)),
+            403,
+            'This conversation includes someone who cannot use messaging.'
+        );
 
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:2000'],
@@ -222,6 +265,7 @@ class ChatController extends Controller
      */
     public function update(Request $request, ChatMessage $message): JsonResponse
     {
+        $this->requireChatAccess($request);
         $me = $request->user();
         $this->authorizeParticipant($message->conversation, $me->id);
 
@@ -256,6 +300,7 @@ class ChatController extends Controller
      */
     public function destroy(Request $request, ChatMessage $message): JsonResponse
     {
+        $this->requireChatAccess($request);
         $me = $request->user();
         $this->authorizeParticipant($message->conversation, $me->id);
 
@@ -277,6 +322,7 @@ class ChatController extends Controller
     /** Explicit mark-read, used when the widget regains focus. */
     public function read(Request $request, Conversation $conversation): JsonResponse
     {
+        $this->requireChatAccess($request);
         $me = $request->user();
         $this->authorizeParticipant($conversation, $me->id);
         $this->markRead($conversation, $me->id);
@@ -358,7 +404,8 @@ class ChatController extends Controller
             'full_name' => $user->full_name,
             'initials' => strtoupper(mb_substr($user->first_name ?? $user->name ?? '', 0, 1).mb_substr($user->last_name ?? '', 0, 1)),
             'profile_photo_url' => $user->profile_photo_url,
-            'role' => $user->getRoleNames()->first(),
+            // Chat roles only (a Dean who is also faculty reads "Dean", not "Faculty").
+            'role' => collect(self::CHAT_ROLES)->filter(fn (string $role) => $user->hasRole($role))->implode(' / ') ?: $user->getRoleNames()->first(),
             'college' => $user->college?->name,
         ];
     }

@@ -42,6 +42,11 @@ const isFaculty = computed(
 // link is worth showing.
 const can = computed(() => page.props.auth?.can ?? {});
 
+// MESSAGING — chatbox is only for Administrator, Registrar, Dean, Assistant Dean
+// and OIC. Faculty-only logins never see it. ChatController enforces the same
+// rule server-side; this just decides whether the floating button is worth showing.
+const canChat = computed(() => ['Administrator', 'Registrar', 'Assistant Dean', 'Dean', 'OIC'].some((role) => authRoles.value.includes(role)));
+
 // SIDEBAR — persistent, collapsible navigation rail.
 //   Desktop/tablet: always visible. Expanded (230px, icons + labels) or
 //   minimized (72px, icon-only rail). It is never hidden completely.
@@ -419,7 +424,7 @@ const navSections = computed(() => isFaculty.value ? facultyNavSections : [
     
         <!-- IN-SYSTEM MESSAGING — layout-level so the chatbox survives
              page navigation instead of remounting per page. -->
-        <ChatWidget v-if="user && !isFaculty" />
+        <ChatWidget v-if="user && canChat" />
 </div>
 </template>
 

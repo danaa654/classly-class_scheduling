@@ -23,6 +23,7 @@ use App\Support\ViewingTerm;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -129,15 +130,21 @@ class FacultyController extends Controller
         $collegeFilter = $request->query('faculty_college_id');
         $collegeFilter = is_numeric($collegeFilter) ? (int) $collegeFilter : null;
 
-        $faculties = Faculty::query()
+        // Sort by teaching load (assigned units/hours). Default is highest
+        // load first; 'load_asc' flips it, 'name' is the old A-Z order.
+        $sort = $request->query('faculty_sort', 'load_desc');
+        $sort = in_array($sort, ['load_desc', 'load_asc', 'name'], true) ? $sort : 'load_desc';
+
+        $with = [
+            'college' => fn ($query) => $query->withTrashed(),
+            // Only what stateFor() reads to label the Account column.
+            'user:id,status,invited_at,invite_accepted_at,invite_error',
+            // Role badges (Registrar / OIC / ...) next to the name.
+            'user.roles:id,name',
+        ];
+
+        $filtered = Faculty::query()
             ->visibleTo($request->user(), $viewAllColleges)
-            ->with([
-                'college' => fn ($query) => $query->withTrashed(),
-                // Only what stateFor() reads to label the Account column.
-                'user:id,status,invited_at,invite_accepted_at,invite_error',
-                // Role badges (Registrar / OIC / ...) next to the name.
-                'user.roles:id,name',
-            ])
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($inner) use ($search) {
                     $inner->where('faculty_id', 'like', "%{$search}%")
@@ -152,10 +159,56 @@ class FacultyController extends Controller
                 ? $query->whereNull('college_id')
                 : $query->whereNotNull('college_id'))
             ->when($collegeFilter !== null && $category !== 'General Education Faculty', fn ($query) => $query->where('college_id', $collegeFilter))
-            ->orderBy('last_name')
-            ->orderBy('first_name')
-            ->paginate(10, ['*'], 'faculty_page')
-            ->withQueryString();
+            ;
+
+        if ($sort === 'name') {
+            $faculties = (clone $filtered)
+                ->with($with)
+                ->orderBy('last_name')
+                ->orderBy('first_name')
+                ->paginate(10, ['*'], 'faculty_page')
+                ->withQueryString();
+        } else {
+            // Teaching load is computed (from schedule placements), not a
+            // column, so it can't be ORDER BY'd in SQL. Rank the whole
+            // filtered roster by load first, THEN take the requested page,
+            // so the order holds across every page, not just the visible one.
+            // Ties fall back to name so the order is stable.
+            $perPage = 10;
+            $all = (clone $filtered)->get();
+            $loads = $this->workloadService->evaluateMany($all);
+            $direction = $sort === 'load_desc' ? 'desc' : 'asc';
+
+            $orderedIds = $all
+                ->sort(function (Faculty $a, Faculty $b) use ($loads, $direction) {
+                    $cmp = ($loads[$a->id]['current'] ?? 0) <=> ($loads[$b->id]['current'] ?? 0);
+                    if ($direction === 'desc') {
+                        $cmp = -$cmp;
+                    }
+
+                    return $cmp
+                        ?: strcasecmp((string) $a->last_name, (string) $b->last_name)
+                        ?: strcasecmp((string) $a->first_name, (string) $b->first_name);
+                })
+                ->pluck('id')
+                ->values();
+
+            $page = max(1, (int) $request->query('faculty_page', 1));
+            $pageIds = $orderedIds->slice(($page - 1) * $perPage, $perPage)->values();
+            $position = $pageIds->flip();
+
+            $pageItems = Faculty::query()
+                ->with($with)
+                ->whereIn('id', $pageIds)
+                ->get()
+                ->sortBy(fn (Faculty $f) => $position[$f->id])
+                ->values();
+
+            $faculties = (new LengthAwarePaginator($pageItems, $orderedIds->count(), $perPage, $page, [
+                'path' => $request->url(),
+                'pageName' => 'faculty_page',
+            ]))->withQueryString();
+        }
 
         // FACULTY WORKLOAD VALIDATION — "Dashboard Indicators". Each
         // row gets its real current/max/remaining load (Scheduled +
@@ -204,6 +257,7 @@ class FacultyController extends Controller
                 'faculty_search' => $search,
                 'faculty_category' => $category,
                 'faculty_college_id' => $collegeFilter,
+                'faculty_sort' => $sort,
             ],
             'colleges' => $this->selectableColleges($request->user()),
             // Colleges the viewer may narrow the "Department Faculty"/

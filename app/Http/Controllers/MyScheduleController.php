@@ -102,6 +102,7 @@ class MyScheduleController extends Controller
                 'faculty_id' => $faculty->faculty_id,
                 'employment_type' => $faculty->employment_type,
                 'college' => $faculty->college?->name,
+                'college_id' => $faculty->college_id,
                 'category' => $faculty->faculty_category,
                 'photo_url' => $request->user()->profile_photo_url,
             ],

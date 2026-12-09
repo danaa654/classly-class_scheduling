@@ -348,6 +348,14 @@ const categoryFilter = ref(props.filters.faculty_category ?? '');
 // doesn't silently linger into "General Education Faculty" (which has
 // no college_id to filter by).
 const collegeFilter = ref(props.filters.faculty_college_id ?? null);
+// Sort the roster by teaching load (assigned units). Defaults to highest
+// load first. Applied server-side across ALL pages, not just the one on screen.
+const sortOrder = ref(props.filters.faculty_sort || 'load_desc');
+const sortOptions = [
+    { label: 'Highest load first', value: 'load_desc' },
+    { label: 'Lowest load first', value: 'load_asc' },
+    { label: 'Name (A–Z)', value: 'name' },
+];
 const loading = ref(false);
 let searchDebounce = null;
 
@@ -382,6 +390,7 @@ const reloadFaculties = (extra = {}) => {
             faculty_search: search.value,
             faculty_category: categoryFilter.value,
             faculty_college_id: showCollegeFilter.value ? collegeFilter.value : null,
+            faculty_sort: sortOrder.value,
             ...extra,
         },
         {
@@ -411,6 +420,10 @@ watch(categoryFilter, () => {
 });
 
 watch(collegeFilter, () => {
+    reloadFaculties({ faculty_page: 1 });
+});
+
+watch(sortOrder, () => {
     reloadFaculties({ faculty_page: 1 });
 });
 
@@ -676,10 +689,13 @@ const fullName = (faculty) => {
             >
                 <template #content>
                     <!-- Top Toolbar -->
-                    <Toolbar class="!bg-transparent !border-0 !px-0 !pt-0 !pb-4 flex-wrap gap-3">
+                    <Toolbar
+                        class="!bg-transparent !border-0 !px-0 !pt-0 !pb-4 flex-wrap gap-3 xl:flex-nowrap"
+                        :pt="{ start: { class: 'min-w-0 flex-1 basis-full xl:basis-0' }, end: { class: 'ml-auto shrink-0' } }"
+                    >
                         <template #start>
-                            <div class="flex flex-wrap items-center gap-3 w-full neu-form">
-                                <span class="relative w-full sm:w-80">
+                            <div class="flex w-full flex-wrap items-center gap-3 neu-form">
+                                <span class="relative w-full sm:w-64">
                                     <i class="pi pi-search absolute left-3 top-1/2 -translate-y-1/2 text-sm" :class="isDark ? 'text-slate-500' : 'text-slate-400'"></i>
                                     <InputText
                                         v-uppercase
@@ -694,7 +710,7 @@ const fullName = (faculty) => {
                                     :options="facultyCategoryOptions"
                                     placeholder="Filter by Department / General Education"
                                     showClear
-                                    class="w-full sm:w-64"
+                                    class="w-full sm:w-56"
                                     :pt="{ overlay: { class: isDark ? 'dark-scope' : '' } }"
                                 />
                                 <Select
@@ -705,13 +721,23 @@ const fullName = (faculty) => {
                                     optionValue="id"
                                     placeholder="All Colleges"
                                     showClear
-                                    class="w-full sm:w-56"
+                                    class="w-full sm:w-52"
+                                    :pt="{ overlay: { class: isDark ? 'dark-scope' : '' } }"
+                                />
+                                <Select
+                                    v-model="sortOrder"
+                                    :options="sortOptions"
+                                    optionLabel="label"
+                                    optionValue="value"
+                                    placeholder="Sort by Teaching Load"
+                                    class="w-full sm:w-48"
+                                    v-tooltip.top="'Order the whole list by assigned units — highest first by default, or lowest first, or A–Z by name.'"
                                     :pt="{ overlay: { class: isDark ? 'dark-scope' : '' } }"
                                 />
                             </div>
                         </template>
                         <template #end>
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center justify-end gap-2 [&_.p-button]:whitespace-nowrap">
                                 <Button
                                     icon="pi pi-refresh"
                                     severity="secondary"
@@ -857,11 +883,6 @@ const fullName = (faculty) => {
                                 />
                             </template>
                         </Column>
-                        <Column header="Max Units" style="width: 6rem" headerClass="faculty-num" bodyClass="faculty-num">
-                            <template #body="{ data }">
-                                <span class="font-semibold" :class="isDark ? 'text-white' : 'text-[#1E293B]'">{{ data.max_teaching_units }}</span>
-                            </template>
-                        </Column>
                         <Column style="width: 11rem">
                             <template #header>
                                 <span class="flex items-center gap-1">
@@ -885,7 +906,14 @@ const fullName = (faculty) => {
                                     <span>
                                         {{ data.workload.status === 'overloaded' ? '🔴' : data.workload.status === 'high' ? '🟡' : '🟢' }}
                                     </span>
-                                    <span class="text-sm" :class="isDark ? 'text-slate-300' : 'text-slate-700'">
+                                    <span
+                                        class="text-sm"
+                                        :class="data.workload.status === 'overloaded'
+                                            ? 'font-semibold text-red-600 dark:text-red-400'
+                                            : data.workload.status === 'high'
+                                                ? 'font-medium text-amber-600 dark:text-amber-400'
+                                                : (isDark ? 'text-slate-300' : 'text-slate-700')"
+                                    >
                                         {{ data.workload.current }} / {{ data.workload.max }} {{ data.workload.unit_label }}
                                     </span>
                                 </div>

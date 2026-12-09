@@ -649,7 +649,7 @@ html.dark ::-webkit-scrollbar-thumb:hover {
     width: 100%;
     /* Both faces are absolutely stacked; this min-height reserves room
        for the taller face so the scene doesn't collapse/jump. */
-    min-height: 620px;
+    min-height: 590px;
     transform-style: preserve-3d;
     transition: transform 0.7s cubic-bezier(0.65, 0, 0.35, 1);
 }
@@ -659,7 +659,7 @@ html.dark ::-webkit-scrollbar-thumb:hover {
    of what pushed the footer below a short (e.g. 621px-tall) viewport. */
 @media (max-width: 400px) {
     .auth-flip-card {
-        min-height: 560px;
+        min-height: 590px;
     }
 }
 
@@ -705,8 +705,23 @@ html.dark ::-webkit-scrollbar-thumb:hover {
     overflow: hidden;
 }
 
+/* Keep nav content (logo, text, buttons) ABOVE the shine overlay below —
+   otherwise the white ::before layer paints over it and washes it out. */
+.liquid-glass-nav > * {
+    position: relative;
+    z-index: 1;
+}
+
+/* Crisp logo: render the PNG at full sharpness (no blur/filter inherited). */
+.liquid-glass-nav .nav-logo {
+    image-rendering: auto;
+    filter: saturate(1.35) contrast(1.1);
+    backdrop-filter: none;
+}
+
 .liquid-glass-nav::before {
     content: '';
+    z-index: 0;
     position: absolute;
     inset: 0;
     background: linear-gradient(120deg, rgba(255, 255, 255, 0.6) 0%, transparent 35%, transparent 65%, rgba(255, 255, 255, 0.3) 100%);
@@ -2037,4 +2052,4 @@ html.dark .p-dialog.dark-scope input[type="checkbox"] { color-scheme: dark; acce
     .nav-link::after {
         transition: none;
     }
-}   
+}

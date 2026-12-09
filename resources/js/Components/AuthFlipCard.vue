@@ -6,6 +6,7 @@ import Password from 'primevue/password';
 import Checkbox from 'primevue/checkbox';
 import Button from 'primevue/button';
 import Message from 'primevue/message';
+import IdCardShell from '@/Components/IdCardShell.vue';
 
 const props = defineProps({
     // Which face shows first: 'login' or 'forgot-password'.
@@ -24,6 +25,13 @@ const props = defineProps({
     forgotStatus: {
         type: String,
         default: null,
+    },
+    // Show the lanyard above the ID. Turn off where there's content above
+    // the card (e.g. the standalone /forgot-password page) so the lace
+    // doesn't cross it.
+    hang: {
+        type: Boolean,
+        default: true,
     },
 });
 
@@ -132,6 +140,16 @@ const inputClass = computed(() =>
         : '!text-[#1E293B] placeholder:!text-slate-400'
 );
 
+// Static lanyard print (no movement — purely decorative).
+const laceText = 'CLASSLY • '.repeat(8);
+
+// Flat, ID-style field box (replaces the old neumorphic inset look).
+const fieldClass = computed(() =>
+    props.isDark
+        ? '!rounded-lg !border !border-white/15 !bg-white/5'
+        : '!rounded-lg !border !border-slate-300 !bg-slate-50'
+);
+
 // SCHOOL BRANDING — shared globally by HandleInertiaRequests from
 // Settings → General. Kept separate from CLASSLY's own system
 // branding (logo/name/tagline) shown above in each card face.
@@ -140,184 +158,158 @@ const schoolBranding = computed(() => page.props.schoolBranding ?? { name: null,
 </script>
 
 <template>
-    <div class="auth-flip-scene w-full max-w-md">
+    <div class="auth-flip-scene mx-auto w-full max-w-[24rem]">
+        <div class="id-swing">
+        <template v-if="hang">
+            <div class="id-lace" aria-hidden="true">
+                <span class="id-lace__text">{{ laceText }}</span>
+            </div>
+            <span class="id-clip" aria-hidden="true"></span>
+        </template>
         <div class="auth-flip-card" :class="{ 'is-flipped': flipped }">
             <!-- Front face: Login -->
             <div class="auth-flip-face auth-flip-face--front">
-                <div class="neu-card neu-spotlight neon-border rounded-3xl" style="--neon-color: #22C55E;">
-                    <div
-                        class="auth-card-face-inner rounded-3xl p-8 transition-colors duration-300"
+                <IdCardShell :is-dark="isDark" badge="Access ID">
+                    <h2 class="text-lg font-bold leading-tight" :class="isDark ? 'text-white' : 'text-[#1E293B]'">Welcome back</h2>
+                    <p class="mt-0.5 text-xs" :class="isDark ? 'text-slate-300' : 'text-slate-500'">
+                        Sign in to access your CLASSLY dashboard.
+                    </p>
+
+                    <Message
+                        v-if="loginStatus"
+                        severity="success"
+                        :closable="false"
+                        class="mt-3"
+                        :class="isDark ? '!border-emerald-400/30 !bg-emerald-400/10 !text-emerald-200' : '!border-emerald-600/20 !bg-emerald-50 !text-emerald-700'"
                     >
-                        <div class="auth-card-head mb-6 flex flex-col items-center text-center">
-                            <span
-                                class="neu-inset neu-glow mb-4 flex h-24 w-24 items-center justify-center rounded-full"
-                                :style="{ '--neu-glow-color': isDark ? 'rgba(56, 189, 248, 0.35)' : 'rgba(37, 99, 235, 0.3)' }"
-                            >
-                                <img src="/logo.png" alt="CLASSLY" class="h-14 w-14" />
-                            </span>
-                            <h1 class="text-2xl font-extrabold tracking-tight" :class="isDark ? 'text-white' : 'text-[#1E293B]'">CLASSLY</h1>
-                            <p class="mt-1 text-sm font-medium text-[#2563EB]" :class="isDark && '!text-[#5B9CFF]'">
-                                Class Scheduling and Management System
-                            </p>
-                        </div>
+                        {{ loginStatus }}
+                    </Message>
 
-                        <h2 class="text-xl font-bold" :class="isDark ? 'text-white' : 'text-[#1E293B]'">Welcome back</h2>
-                        <p class="mt-1 text-sm" :class="isDark ? 'text-slate-300' : 'text-slate-500'">
-                            Sign in to access your CLASSLY dashboard.
-                        </p>
-
+                    <form class="auth-card-form mt-4 flex flex-col gap-3.5" @submit.prevent="submitLogin">
                         <Message
-                            v-if="loginStatus"
-                            severity="success"
+                            v-if="loginEmailError"
+                            severity="error"
                             :closable="false"
-                            class="mt-5"
-                            :class="isDark ? '!border-emerald-400/30 !bg-emerald-400/10 !text-emerald-200' : '!border-emerald-600/20 !bg-emerald-50 !text-emerald-700'"
+                            :class="isDark ? '!border-red-400/30 !bg-red-400/10 !text-red-200' : '!border-red-300 !bg-red-50 !text-red-700'"
                         >
-                            {{ loginStatus }}
+                            {{ loginEmailError }}
                         </Message>
 
-                        <form class="auth-card-form mt-6 flex flex-col gap-5" @submit.prevent="submitLogin">
-                            <Message
-                                v-if="loginEmailError"
-                                severity="error"
-                                :closable="false"
-                                :class="isDark ? '!border-red-400/30 !bg-red-400/10 !text-red-200' : '!border-red-300 !bg-red-50 !text-red-700'"
-                            >
-                                {{ loginEmailError }}
-                            </Message>
-
-                            <div class="flex flex-col gap-2">
-                                <label for="email" class="text-sm font-medium" :class="isDark ? 'text-slate-200' : 'text-slate-700'">Email</label>
-                                <InputText
-                                    id="email"
-                                    v-model="loginForm.email"
-                                    type="email"
-                                    autocomplete="username"
-                                    :autofocus="!flipped"
-                                    :class="['w-full neu-inset !rounded-xl !border-none', inputClass]"
-                                    :invalid="!!loginForm.errors.email"
-                                    placeholder="you@classly.local"
-                                />
-                            </div>
-
-                            <div class="flex flex-col gap-2">
-                                <label for="password" class="text-sm font-medium" :class="isDark ? 'text-slate-200' : 'text-slate-700'">Password</label>
-                                <Password
-                                    id="password"
-                                    v-model="loginForm.password"
-                                    :feedback="false"
-                                    toggleMask
-                                    autocomplete="current-password"
-                                    :inputClass="['w-full neu-inset !rounded-xl !border-none', inputClass]"
-                                    class="w-full"
-                                    :invalid="!!loginForm.errors.password"
-                                    placeholder="••••••••"
-                                />
-                                <small v-if="loginForm.errors.password" class="text-red-400">
-                                    {{ loginForm.errors.password }}
-                                </small>
-                            </div>
-
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="flex items-center gap-2">
-                                    <Checkbox v-model="loginForm.remember" inputId="remember" binary />
-                                    <label for="remember" class="text-sm" :class="isDark ? 'text-slate-300' : 'text-slate-600'">Remember me</label>
-                                </div>
-                                <button
-                                    type="button"
-                                    class="text-sm hover:underline"
-                                    :class="isDark ? 'text-[#5B9CFF]' : 'text-[#2563EB]'"
-                                    @click="showForgotPassword"
-                                >
-                                    Forgot password?
-                                </button>
-                            </div>
-
-                            <Button
-                                type="submit"
-                                :label="throttleSecondsRemaining !== null ? `Try again in ${throttleSecondsRemaining}s` : 'Login'"
-                                class="!w-full !border-[#2563EB] !bg-[#2563EB]"
-                                size="large"
-                                :loading="loginForm.processing"
-                                :disabled="throttleSecondsRemaining !== null"
+                        <div class="flex flex-col gap-1.5">
+                            <label for="email" class="id-label" :class="{ 'id-label--dark': isDark }">Email</label>
+                            <InputText
+                                id="email"
+                                v-model="loginForm.email"
+                                type="email"
+                                autocomplete="username"
+                                :autofocus="!flipped"
+                                :class="['w-full', fieldClass, inputClass]"
+                                :invalid="!!loginForm.errors.email"
+                                placeholder="you@classly.local"
                             />
-                        </form>
-                    </div>
-                </div>
+                        </div>
+
+                        <div class="flex flex-col gap-1.5">
+                            <label for="password" class="id-label" :class="{ 'id-label--dark': isDark }">Password</label>
+                            <Password
+                                id="password"
+                                v-model="loginForm.password"
+                                :feedback="false"
+                                toggleMask
+                                autocomplete="current-password"
+                                :inputClass="['w-full', fieldClass, inputClass]"
+                                class="w-full"
+                                :invalid="!!loginForm.errors.password"
+                                placeholder="••••••••"
+                            />
+                            <small v-if="loginForm.errors.password" class="text-red-400">
+                                {{ loginForm.errors.password }}
+                            </small>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <Checkbox v-model="loginForm.remember" inputId="remember" binary />
+                                <label for="remember" class="text-sm" :class="isDark ? 'text-slate-300' : 'text-slate-600'">Remember me</label>
+                            </div>
+                            <button
+                                type="button"
+                                class="text-sm hover:underline"
+                                :class="isDark ? 'text-[#5B9CFF]' : 'text-[#2563EB]'"
+                                @click="showForgotPassword"
+                            >
+                                Forgot password?
+                            </button>
+                        </div>
+
+                        <Button
+                            type="submit"
+                            :label="throttleSecondsRemaining !== null ? `Try again in ${throttleSecondsRemaining}s` : 'Login'"
+                            class="!w-full !rounded-lg !border-[#2563EB] !bg-[#2563EB] !font-bold !tracking-wide"
+                            size="large"
+                            :loading="loginForm.processing"
+                            :disabled="throttleSecondsRemaining !== null"
+                        />
+                    </form>
+                </IdCardShell>
             </div>
 
             <!-- Back face: Forgot password -->
             <div class="auth-flip-face auth-flip-face--back">
-                <div class="neu-card neu-spotlight neon-border rounded-3xl" style="--neon-color: #22C55E;">
-                    <div
-                        class="auth-card-face-inner rounded-3xl p-8 transition-colors duration-300"
+                <IdCardShell :is-dark="isDark" badge="Password Reset">
+                    <h2 class="text-lg font-bold leading-tight" :class="isDark ? 'text-white' : 'text-[#1E293B]'">Forgot your password?</h2>
+                    <p class="mt-0.5 text-xs" :class="isDark ? 'text-slate-300' : 'text-slate-500'">
+                        Enter your email and we'll send you a link to reset it.
+                    </p>
+
+                    <Message
+                        v-if="forgotStatus"
+                        severity="success"
+                        :closable="false"
+                        class="mt-3"
+                        :class="isDark ? '!border-emerald-400/30 !bg-emerald-400/10 !text-emerald-200' : '!border-emerald-600/20 !bg-emerald-50 !text-emerald-700'"
                     >
-                        <div class="auth-card-head mb-6 flex flex-col items-center text-center">
-                            <span
-                                class="neu-inset neu-glow mb-4 flex h-24 w-24 items-center justify-center rounded-full"
-                                :style="{ '--neu-glow-color': isDark ? 'rgba(56, 189, 248, 0.35)' : 'rgba(37, 99, 235, 0.3)' }"
-                            >
-                                <img src="/logo.png" alt="CLASSLY" class="h-14 w-14" />
-                            </span>
-                            <h1 class="text-2xl font-extrabold tracking-tight" :class="isDark ? 'text-white' : 'text-[#1E293B]'">CLASSLY</h1>
-                            <p class="mt-1 text-sm font-medium text-[#2563EB]" :class="isDark && '!text-[#5B9CFF]'">
-                                Class Scheduling and Management System
-                            </p>
+                        {{ forgotStatus }}
+                    </Message>
+
+                    <form class="auth-card-form mt-4 flex flex-col gap-3.5" @submit.prevent="submitForgot">
+                        <div class="flex flex-col gap-1.5">
+                            <label for="forgot-email" class="id-label" :class="{ 'id-label--dark': isDark }">Email</label>
+                            <InputText
+                                id="forgot-email"
+                                v-model="forgotForm.email"
+                                type="email"
+                                autocomplete="username"
+                                :autofocus="flipped"
+                                :class="['w-full', fieldClass, inputClass]"
+                                :invalid="!!forgotForm.errors.email"
+                                placeholder="you@classly.local"
+                            />
+                            <small v-if="forgotForm.errors.email" class="text-red-400">
+                                {{ forgotForm.errors.email }}
+                            </small>
                         </div>
 
-                        <h2 class="text-xl font-bold" :class="isDark ? 'text-white' : 'text-[#1E293B]'">Forgot your password?</h2>
-                        <p class="mt-1 text-sm" :class="isDark ? 'text-slate-300' : 'text-slate-500'">
-                            Enter your email and we'll send you a link to reset it.
-                        </p>
+                        <Button
+                            type="submit"
+                            label="Email Password Reset Link"
+                            class="!w-full !rounded-lg !border-[#2563EB] !bg-[#2563EB] !font-bold !tracking-wide"
+                            size="large"
+                            :loading="forgotForm.processing"
+                        />
 
-                        <Message
-                            v-if="forgotStatus"
-                            severity="success"
-                            :closable="false"
-                            class="mt-5"
-                            :class="isDark ? '!border-emerald-400/30 !bg-emerald-400/10 !text-emerald-200' : '!border-emerald-600/20 !bg-emerald-50 !text-emerald-700'"
+                        <button
+                            type="button"
+                            class="text-center text-sm transition-colors"
+                            :class="isDark ? 'text-slate-400 hover:text-[#5B9CFF]' : 'text-slate-500 hover:text-[#2563EB]'"
+                            @click="showLogin"
                         >
-                            {{ forgotStatus }}
-                        </Message>
-
-                        <form class="auth-card-form mt-6 flex flex-col gap-5" @submit.prevent="submitForgot">
-                            <div class="flex flex-col gap-2">
-                                <label for="forgot-email" class="text-sm font-medium" :class="isDark ? 'text-slate-200' : 'text-slate-700'">Email</label>
-                                <InputText
-                                    id="forgot-email"
-                                    v-model="forgotForm.email"
-                                    type="email"
-                                    autocomplete="username"
-                                    :autofocus="flipped"
-                                    :class="['w-full neu-inset !rounded-xl !border-none', inputClass]"
-                                    :invalid="!!forgotForm.errors.email"
-                                    placeholder="you@classly.local"
-                                />
-                                <small v-if="forgotForm.errors.email" class="text-red-400">
-                                    {{ forgotForm.errors.email }}
-                                </small>
-                            </div>
-
-                            <Button
-                                type="submit"
-                                label="Email Password Reset Link"
-                                class="!w-full !border-[#2563EB] !bg-[#2563EB]"
-                                size="large"
-                                :loading="forgotForm.processing"
-                            />
-
-                            <button
-                                type="button"
-                                class="text-center text-sm transition-colors"
-                                :class="isDark ? 'text-slate-400 hover:text-[#5B9CFF]' : 'text-slate-500 hover:text-[#2563EB]'"
-                                @click="showLogin"
-                            >
-                                Back to login
-                            </button>
-                        </form>
-                    </div>
-                </div>
+                            Back to login
+                        </button>
+                    </form>
+                </IdCardShell>
             </div>
+        </div>
         </div>
 
         <!-- School branding footer (Settings → General) — separate from CLASSLY's own branding above -->
@@ -332,33 +324,99 @@ const schoolBranding = computed(() => page.props.schoolBranding ?? { name: null,
 </template>
 
 <style scoped>
-/* Compact mode: on short viewports (small laptops, landscape phones) tighten
-   the card so the login page fits without scrolling. */
-@media (max-height: 860px) {
-    .auth-card-face-inner {
-        padding: 1.25rem 1.5rem 2.25rem;
-    }
-    .auth-card-head {
-        margin-bottom: 0.75rem;
-    }
-    .auth-card-head > span {
-        height: 4.25rem;
-        width: 4.25rem;
-        margin-bottom: 0.5rem;
-    }
-    .auth-card-head > span > img {
-        height: 2.5rem;
-        width: 2.5rem;
-    }
-    .auth-card-form {
-        margin-top: 1rem;
-        gap: 0.75rem;
-    }
+/* ID-style field labels: tiny uppercase caption above each field */
+.id-label {
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #64748b;
 }
 
-@media (max-height: 700px) {
-    .auth-card-head > span {
-        display: none;
+.id-label--dark {
+    color: #94a3b8;
+}
+
+/* ---- Lanyard (static) ----------------------------------------------------
+   The lace comes down from above the top edge of the screen into a metal
+   clip on the card's slot. perspective lives on this wrapper so the
+   front/back flip keeps its 3D depth. Nothing here moves on its own. */
+.id-swing {
+    position: relative;
+    perspective: 1800px;
+}
+
+.id-lace {
+    position: absolute;
+    left: 50%;
+    top: -320px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.7rem;
+    height: calc(320px + 0.9rem);
+    margin-left: -0.85rem;
+    overflow: hidden;
+    user-select: none;
+    background:
+        linear-gradient(
+            90deg,
+            transparent 0 8%,
+            rgba(255, 255, 255, 0.6) 8% 10%,
+            transparent 10% 90%,
+            rgba(255, 255, 255, 0.6) 90% 92%,
+            transparent 92%
+        ),
+        linear-gradient(90deg, #1b2cc1, #2563eb 50%, #1b2cc1);
+    box-shadow: 0 0 6px rgba(2, 30, 84, 0.35);
+}
+
+.id-lace__text {
+    font-size: 0.55rem;
+    font-weight: 800;
+    letter-spacing: 0.35em;
+    line-height: 1.7rem;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.85);
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+}
+
+/* Metal clip where the lace meets the card slot */
+.id-clip {
+    position: absolute;
+    left: 50%;
+    top: 0.3rem;
+    z-index: 6;
+    width: 1.55rem;
+    height: 1.3rem;
+    margin-left: -0.775rem;
+    border-radius: 0.3rem 0.3rem 0.45rem 0.45rem;
+    background: linear-gradient(180deg, #f1f5f9, #94a3b8 55%, #cbd5e1);
+    box-shadow:
+        0 2px 4px rgba(0, 0, 0, 0.35),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+
+.id-clip::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 0.25rem;
+    width: 0.45rem;
+    height: 0.45rem;
+    margin-left: -0.225rem;
+    border-radius: 50%;
+    background: rgba(15, 23, 42, 0.55);
+    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.6);
+}
+
+/* Compact mode: tighten the form on short viewports */
+@media (max-height: 860px) {
+    .auth-card-form {
+        margin-top: 0.6rem;
+        gap: 0.6rem;
     }
 }
 </style>

@@ -27,8 +27,8 @@ defineProps({
 </script>
 
 <template>
-    <div class="neu-card rounded-2xl p-5 transition-colors duration-300">
-        <p class="mb-4 text-lg font-bold" :class="isDark ? 'text-white' : 'text-[#1E293B]'">Quick Actions</p>
+    <div class="qa-card rounded-2xl p-5">
+        <p class="mb-4 text-lg font-bold text-white">Quick Actions</p>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Link
                 v-for="action in actions"
@@ -48,3 +48,18 @@ defineProps({
         </div>
     </div>
 </template>
+
+<style scoped>
+/* The container card uses the ID card header design from the login page:
+   blue gradient, faint dot pattern, and the red accent line along the
+   bottom edge. The action tiles inside keep their normal look. */
+.qa-card {
+    position: relative;
+    overflow: hidden;
+    border-bottom: 4px solid #ef3340;
+    background:
+        radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1.3px) 0 0 / 12px 12px,
+        linear-gradient(135deg, #1b2cc1 0%, #2563eb 55%, #0ea5e9 100%);
+    box-shadow: 0 10px 24px -10px rgba(2, 30, 84, 0.5);
+}
+</style>

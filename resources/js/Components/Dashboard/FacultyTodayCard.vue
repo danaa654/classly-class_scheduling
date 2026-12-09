@@ -136,12 +136,15 @@ const statusText = (f) => {
 </script>
 
 <template>
-    <aside class="ft neu-card relative min-h-[22rem] rounded-2xl" :class="isDark ? 'ft-dark' : ''" :style="themeVars" aria-labelledby="ft-title">
+    <aside class="ft relative min-h-[22rem]" :class="isDark ? 'ft-dark' : ''" :style="themeVars" aria-labelledby="ft-title">
+        <!-- Spiral binding along the top edge -->
+        <div class="ft-spiral" aria-hidden="true"><span v-for="n in 9" :key="n" class="ft-coil"></span></div>
+
         <!-- Absolute on wide screens so the list scrolls inside, instead of stretching the row taller than Room Occupancy -->
         <div class="ft-inner flex flex-col p-5 xl:absolute xl:inset-0">
             <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                    <h2 id="ft-title" class="text-lg font-bold" :class="isDark ? 'text-white' : 'text-[#1E293B]'">Faculty Today</h2>
+                    <h2 id="ft-title" class="ft-title">Faculty Today</h2>
                     <p class="ft-muted mt-0.5 text-sm">
                         {{ DAY_LONG[day] ?? '' }}<template v-if="day"> · {{ fmt(minute) }}</template>
                         <span v-if="live" class="ft-live-tag">Live</span>
@@ -174,7 +177,10 @@ const statusText = (f) => {
             <ul v-if="!loading && visible.length" class="ft-list mt-3 min-h-0 flex-1 overflow-y-auto">
                 <li v-for="f in visible" :key="f.name" class="ft-item" :class="`ft-item-${f.state}`">
                     <button type="button" class="ft-row" :aria-expanded="open.has(f.name)" @click="toggle(f.name)">
-                        <span class="ft-avatar" aria-hidden="true">{{ initials(f.name) }}</span>
+                        <span class="ft-box" aria-hidden="true">
+                            <i v-if="f.state === 'done'" class="pi pi-check"></i>
+                            <i v-else-if="f.state === 'live'" class="pi pi-pencil"></i>
+                        </span>
                         <span class="min-w-0 flex-1 text-left">
                             <span class="ft-name">{{ f.name }}</span>
                             <span class="ft-status">{{ statusText(f) }}</span>
@@ -191,6 +197,9 @@ const statusText = (f) => {
                     </ul>
                 </li>
             </ul>
+
+            <!-- Blank ruled lines under the notes, so the page always looks like paper -->
+            <div class="ft-blank" :class="{ 'ft-blank--tail': !loading && visible.length }" aria-hidden="true"></div>
 
             <p v-if="!loading && unassignedCount" class="ft-muted mt-2 text-xs">
                 {{ unassignedCount }} class{{ unassignedCount === 1 ? '' : 'es' }} on {{ DAY_LONG[day] }} {{ unassignedCount === 1 ? 'has' : 'have' }} no faculty assigned yet.
@@ -307,13 +316,146 @@ const statusText = (f) => {
 @media (prefers-reduced-motion: reduce) {
     .ft-row { transition: none; }
 }
-</style>
-
-<style>
-/* Same reasoning as Room Occupancy: out-rank the Dashboard's frosted glass so
-   small text stays readable over the campus photo. */
-.dash-scope .ft.neu-card,
-.dark .dash-scope .ft.neu-card {
-    background: var(--ft-surface);
+/* ================= NOTEPAD ================= */
+.ft {
+    --ft-paper-a: #fffbe0;
+    --ft-paper-b: #fff3b0;
+    --ft-rule: rgba(59, 130, 246, 0.28);
+    --ft-margin: rgba(239, 68, 68, 0.5);
+    --ft-row: 2.75rem;
+    --ft-text: #3b2f12;
+    --ft-muted: #7a6a3a;
+    border-radius: 0.35rem 0.35rem 1rem 1rem;
+    background: linear-gradient(180deg, var(--ft-paper-a), var(--ft-paper-b));
+    border: 1px solid rgba(180, 150, 40, 0.35);
+    box-shadow: 0 16px 26px -14px rgba(120, 90, 10, 0.55), 0 1px 0 rgba(255, 255, 255, 0.6) inset;
 }
+.ft-dark {
+    --ft-paper-a: #2b303c;
+    --ft-paper-b: #232834;
+    --ft-rule: rgba(255, 255, 255, 0.1);
+    --ft-margin: rgba(248, 113, 113, 0.4);
+    --ft-text: #e5e7eb;
+    --ft-muted: #9ca3af;
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: 0 16px 26px -14px rgba(0, 0, 0, 0.7);
+}
+.ft .ft-inner {
+    padding: 1.7rem 1rem 0.9rem 1rem;
+}
+.ft-title {
+    font-family: 'Caveat', 'Patrick Hand', 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive;
+    font-size: 1.6rem;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--ft-text);
+}
+
+/* spiral binding */
+.ft-spiral {
+    position: absolute;
+    top: -0.55rem;
+    left: 1.1rem;
+    right: 1.1rem;
+    z-index: 3;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
+}
+.ft-coil {
+    position: relative;
+    width: 0.45rem;
+    height: 1.3rem;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #94a3b8, #f1f5f9 45%, #64748b);
+    box-shadow: 0 2px 3px rgba(15, 23, 42, 0.35);
+}
+.ft-coil::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 1rem;
+    width: 0.8rem;
+    height: 0.42rem;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.28);
+}
+
+/* stamp-style total */
+.ft .ft-total {
+    background: transparent;
+    border: 2px solid var(--ft-margin);
+    color: #b91c1c;
+    transform: rotate(-8deg);
+}
+.ft-dark .ft-total { color: #fca5a5; }
+
+.ft .ft-search {
+    background: transparent;
+    border: 0;
+    border-bottom: 1.5px dashed var(--ft-rule);
+    border-radius: 0;
+    padding-left: 0;
+}
+.ft .ft-stat-next .ft-dot { background: transparent; }
+
+/* ruled list: every row is one line of the pad, with the red margin line */
+.ft .ft-list { gap: 0; padding: 0; margin-top: 0.7rem; border-top: 1px solid var(--ft-rule); }
+.ft .ft-item {
+    position: relative;
+    box-sizing: border-box;
+    border: 0;
+    border-bottom: 1px solid var(--ft-rule);
+    border-radius: 0;
+    background: transparent;
+}
+.ft .ft-item::before,
+.ft .ft-blank::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 1.5rem;
+    width: 1.5px;
+    background: var(--ft-margin);
+    pointer-events: none;
+}
+.ft .ft-item-done { opacity: 0.62; }
+.ft .ft-item-done .ft-name { text-decoration: line-through; text-decoration-color: var(--ft-margin); }
+.ft .ft-row { min-height: calc(var(--ft-row) - 1px); padding: 0.2rem 0.4rem 0.2rem 0; gap: 0; }
+.ft .ft-name { margin-left: 0.85rem; font-size: 0.84rem; }
+.ft .ft-status { margin-left: 0.85rem; }
+.ft .ft-count { margin: 0 0.45rem; border: 0; background: transparent; font-size: 0.78rem; color: var(--ft-muted); }
+.ft .ft-count::before { content: '×'; margin-right: 1px; }
+
+/* hand-ticked checkbox */
+.ft-box {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid var(--ft-muted);
+    border-radius: 0.2rem;
+    font-size: 0.6rem;
+    color: var(--ft-text);
+    background: rgba(255, 255, 255, 0.45);
+}
+.ft-item-live .ft-box { background: var(--ft-lit); border-color: var(--ft-lit); color: var(--ft-on-lit); }
+.ft-item-next .ft-box { border-color: var(--ft-blue); }
+.ft-dark .ft-box { background: rgba(255, 255, 255, 0.06); }
+
+.ft .ft-classes { padding-left: 2rem; }
+
+.ft-blank {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 2rem;
+    background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--ft-row) - 1px), var(--ft-rule) calc(var(--ft-row) - 1px), var(--ft-rule) var(--ft-row));
+}
+.ft-blank:not(.ft-blank--tail) { margin-top: 0.7rem; border-top: 1px solid var(--ft-rule); }
+.ft .ft-muted { color: var(--ft-muted); }
+.ft .ft-live-tag { transform: rotate(-3deg); display: inline-block; }
 </style>

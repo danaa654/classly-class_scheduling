@@ -182,7 +182,7 @@ class HandleInertiaRequests extends Middleware
             // IN-SYSTEM MESSAGING — seeds the floating chat button's
             // badge on first paint, before ChatWidget's first poll
             // response lands (same pattern as the bell above).
-            'unreadChatCount' => fn () => $user
+            'unreadChatCount' => fn () => ($user && $user->hasAnyRole(['Administrator', 'Registrar', 'Assistant Dean', 'Dean', 'OIC']))
                 ? \App\Models\ChatMessage::query()
                     ->join('conversation_participants', 'conversation_participants.conversation_id', '=', 'chat_messages.conversation_id')
                     ->where('conversation_participants.user_id', $user->id)

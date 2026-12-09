@@ -286,14 +286,41 @@ watch(
 );
 watch(loading, () => emit('snapshot', { day: day.value, minute: minute.value, live: isLiveNow.value, rooms: data.rooms, loading: loading.value }));
 
+/* Calendar dates: Mon–Sat of the current week (a Sunday looks ahead to the coming week). */
+const dateFor = (d) => {
+    void today.value; // recompute when the day rolls over
+    const now = new Date();
+    const dow = now.getDay();
+    const idx = DAY_NAMES.indexOf(d);
+    const offset = dow === 0 ? idx : idx - dow;
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+};
+const selectedDate = computed(() => dateFor(day.value ?? today.value));
+const monthLabel = computed(() => selectedDate.value.toLocaleString('en-US', { month: 'long', year: 'numeric' }));
+
 const momentLabel = computed(() => `${DAY_LONG[day.value] ?? ''} · ${fmt(minute.value)}`);
 const stateLabel = { live: 'In use', next: 'Up next', free: 'Free' };
 </script>
 
 <template>
-    <section class="ro neu-card flex flex-col rounded-2xl p-5 sm:p-6" :class="isDark ? 'ro-dark' : ''" :style="themeVars" aria-labelledby="ro-title">
+    <section class="ro neu-card relative flex flex-col rounded-2xl" :class="isDark ? 'ro-dark' : ''" :style="themeVars" aria-labelledby="ro-title">
+        <!-- Binder rings + month band, like a wall calendar -->
+        <div class="ro-rings" aria-hidden="true"><span v-for="n in 14" :key="n" class="ro-ring"></span></div>
+        <div class="ro-band">
+            <span class="ro-month">{{ monthLabel }}</span>
+            <Link :href="route('scheduling.rooms')" class="ro-band-link" @click="rememberGridView">
+                Open weekly Room Grid
+                <i class="pi pi-arrow-right text-xs" aria-hidden="true"></i>
+            </Link>
+        </div>
+
+        <div class="ro-body flex flex-1 flex-col">
         <!-- Header -->
-        <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <div class="ro-datetile" aria-hidden="true">
+                <div class="ro-datetile-dow">{{ day ?? today }}</div>
+                <div class="ro-datetile-num">{{ selectedDate.getDate() }}</div>
+            </div>
             <div class="min-w-0">
                 <h2 id="ro-title" class="flex items-center gap-2 text-lg font-bold" :class="isDark ? 'text-white' : 'text-[#1E293B]'">
                     Room Occupancy
@@ -311,11 +338,6 @@ const stateLabel = { live: 'In use', next: 'Up next', free: 'Free' };
                 </h2>
                 <p class="ro-muted mt-0.5 text-sm" aria-live="polite">{{ momentLabel }}<span v-if="isLiveNow" class="ro-live-tag">Live</span></p>
             </div>
-
-            <Link :href="route('scheduling.rooms')" class="ro-link" @click="rememberGridView">
-                Open weekly Room Grid
-                <i class="pi pi-arrow-right text-xs" aria-hidden="true"></i>
-            </Link>
         </div>
 
         <!-- Controls -->
@@ -332,7 +354,8 @@ const stateLabel = { live: 'In use', next: 'Up next', free: 'Free' };
                         :title="d === today ? `${DAY_LONG[d]} (today)` : DAY_LONG[d]"
                         @click="pickDay(d)"
                     >
-                        {{ d }}
+                        <span class="ro-day-name">{{ d }}</span>
+                        <span class="ro-day-num">{{ dateFor(d).getDate() }}</span>
                     </button>
                     <button type="button" class="ro-now" :disabled="!canGoLive || isLiveNow" :title="canGoLive ? 'Jump to today, right now' : 'Today is not a class day'" @click="goNow">
                         <i class="pi pi-clock text-xs" aria-hidden="true"></i> Now
@@ -446,6 +469,7 @@ const stateLabel = { live: 'In use', next: 'Up next', free: 'Free' };
                 <p v-else class="ro-muted text-sm">Hover or tap a room to see its subject, section and faculty.</p>
             </div>
         </template>
+        </div>
     </section>
 </template>
 
@@ -673,6 +697,103 @@ const stateLabel = { live: 'In use', next: 'Up next', free: 'Free' };
 @media (prefers-reduced-motion: reduce) {
     .ro-tile, .ro-day, .ro-now, .ro-chip { transition: none; }
 }
+/* ================= CALENDAR ================= */
+.ro { --ro-cell: #d5deeb; padding: 0; }
+.ro-dark { --ro-cell: rgba(255, 255, 255, 0.14); }
+
+.ro-rings {
+    position: absolute;
+    top: -0.6rem;
+    left: 1.6rem;
+    right: 1.6rem;
+    z-index: 3;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
+}
+.ro-ring {
+    width: 0.55rem;
+    height: 1.35rem;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #94a3b8, #f1f5f9 45%, #64748b);
+    box-shadow: 0 2px 3px rgba(15, 23, 42, 0.35);
+}
+.ro-band {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1.15rem 1.4rem 0.6rem;
+    border-radius: 1rem 1rem 0 0;
+    background: linear-gradient(135deg, var(--ro-lit), color-mix(in srgb, var(--ro-lit) 68%, #000));
+    color: var(--ro-on-lit);
+}
+.ro-month { font-size: 0.8rem; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; }
+.ro-band-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--ro-on-lit);
+    text-decoration: none;
+}
+.ro-band-link:hover { text-decoration: underline; }
+.ro-body { padding: 1rem 1.4rem 1.2rem; }
+
+/* date tile of the selected day */
+.ro-datetile {
+    flex: none;
+    width: 3.6rem;
+    overflow: hidden;
+    text-align: center;
+    border-radius: 0.8rem;
+    border: 1.5px solid var(--ro-cell);
+    background: rgba(255, 255, 255, 0.8);
+    box-shadow: 0 6px 12px -8px rgba(15, 23, 42, 0.4);
+}
+.ro-dark .ro-datetile { background: rgba(255, 255, 255, 0.06); }
+.ro-datetile-dow { padding: 0.1rem 0; font-size: 0.62rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; background: var(--ro-lit); color: var(--ro-on-lit); }
+.ro-datetile-num { font-size: 1.6rem; font-weight: 800; line-height: 1.3; color: var(--ro-text); }
+
+/* week strip: weekday over date number */
+.ro .ro-day {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 3rem;
+    padding: 0.28rem 0.5rem 0.4rem;
+    border-radius: 0.7rem;
+    line-height: 1.1;
+}
+.ro-day-name { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.75; }
+.ro-day-num { font-size: 1rem; font-weight: 800; }
+.ro-day-today::after { bottom: 3px; }
+
+/* rooms as day cells in one bordered grid */
+.ro .ro-tiles {
+    gap: 0;
+    border-top: 1px solid var(--ro-cell);
+    border-left: 1px solid var(--ro-cell);
+}
+.ro .ro-tiles > li {
+    border-right: 1px solid var(--ro-cell);
+    border-bottom: 1px solid var(--ro-cell);
+}
+.ro .ro-tile {
+    position: relative;
+    height: 3rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+.ro .ro-tile-live { box-shadow: none; background: var(--ro-lit); z-index: 1; }
+.ro .ro-tile-next { background: var(--ro-blue-soft); box-shadow: inset 0 0 0 2px var(--ro-blue); }
+.ro .ro-tile:hover:not(.ro-tile-live) { background: var(--ro-blue-soft); }
+.ro .ro-tile-focus { box-shadow: inset 0 0 0 2px var(--ro-blue); z-index: 2; }
+.ro .ro-tile-live.ro-tile-focus { box-shadow: inset 0 0 0 2px var(--ro-on-lit); }
+.ro .ro-floor { border-top: 0; padding: 0.35rem 0; }
+.ro .ro-detail { border-radius: 0.5rem; }
 </style>
 
 <style>

@@ -7,7 +7,7 @@ import Column from 'primevue/column';
 import Tag from 'primevue/tag';
 import FacultyWeekGrid from '@/Components/Scheduling/FacultyWeekGrid.vue';
 import { useTheme } from '@/composables/useTheme';
-import { useCollegeColors, collegeSoftStyle } from '@/composables/useCollegeColors';
+import { useCollegeColors, collegeSoftStyle, collegeAccentVars } from '@/composables/useCollegeColors';
 
 /**
  * MY SCHEDULE — the one page a Faculty-role login can use (see
@@ -67,6 +67,8 @@ const now = new Date();
 const greeting = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
 const todayShort = now.toLocaleDateString('en-US', { weekday: 'short' }); // Mon, Tue...
 const todayLong = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+const monthShort = now.toLocaleDateString('en-US', { month: 'short' });
+const monthLong = now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
 // "Draft" is the scheduling workspace's word; to a faculty member it
@@ -74,6 +76,8 @@ const nowMinutes = now.getHours() * 60 + now.getMinutes();
 const statusLabel = (status) => (status === 'Scheduled' ? 'Scheduled' : 'Tentative');
 const statusSeverity = (status) => (status === 'Scheduled' ? 'success' : 'warn');
 const hasTentative = computed(() => props.placements.some((p) => p.status !== 'Scheduled'));
+// Nametag takes the faculty's College Color (Settings -> College Colors).
+const accentStyle = computed(() => collegeAccentVars(colorFor(props.faculty?.college_id)));
 const termLabel = computed(() => (props.term ? [props.term.academic_year, props.term.semester].filter(Boolean).join(' · ') : null));
 
 /* ---------- derived schedule data ---------- */
@@ -125,6 +129,112 @@ const week = computed(() =>
         items: meetings.value.filter((m) => m.day === day),
     })),
 );
+
+/* ---------- today / next class ---------- */
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const todayHours = computed(() => {
+    const mins = todaysClasses.value.reduce((sum, m) => sum + Math.max(0, m.endMin - m.startMin), 0);
+    return Math.round((mins / 60) * 10) / 10;
+});
+const startsIn = (m) => {
+    const d = Math.max(0, m.startMin - nowMinutes);
+    return d >= 60 ? `in ${Math.floor(d / 60)}h ${d % 60}m` : `in ${d} min`;
+};
+const unitsLeft = computed(() => Math.max(0, Math.round(((props.workload?.max ?? 0) - (props.workload?.current ?? 0)) * 10) / 10));
+const todayOpen = ref(true);
+const stats = computed(() => [
+    { key: 'subjects', label: 'Subjects', value: props.workload?.assigned_subjects ?? 0, note: 'assigned this term', tone: 'blue' },
+    { key: 'hours', label: 'Hours / week', value: weekHours.value, note: 'of contact time', tone: 'purple' },
+    { key: 'today', label: 'Classes today', value: todaysClasses.value.length, note: todayShort, tone: 'green' },
+]);
+const liveProgress = (m) => Math.round(Math.min(100, Math.max(0, ((nowMinutes - m.startMin) / Math.max(1, m.endMin - m.startMin)) * 100)));
+const minutesLeft = (m) => {
+    const left = Math.max(0, m.endMin - nowMinutes);
+    return left >= 60 ? `${Math.floor(left / 60)}h ${left % 60}m` : `${left} min`;
+};
+// Next class that hasn't started yet (later today, or the next day that has one).
+const nextClass = computed(() => {
+    const todayIdx = now.getDay();
+    for (let off = 0; off < 7; off++) {
+        const day = DAY_NAMES[(todayIdx + off) % 7];
+        const list = meetings.value.filter((m) => m.day === day && (off > 0 || m.startMin > nowMinutes));
+        if (list.length) return { ...list[0], when: off === 0 ? 'Today' : off === 1 ? 'Tomorrow' : day };
+    }
+    return null;
+});
+
+/* ---------- weekly timetable ---------- */
+// Classes are placed by their real start/end minutes. Overlapping classes on a
+// day share the column side by side instead of hiding each other.
+const HOUR_PX = 48;
+const timetable = computed(() => {
+    const days = WEEK.value;
+    const inWeek = meetings.value.filter((m) => days.includes(m.day));
+    if (!inWeek.length) return null;
+
+    let start = Math.floor(Math.min(...inWeek.map((m) => m.startMin)) / 60) * 60 - 60;
+    let end = Math.ceil(Math.max(...inWeek.map((m) => m.endMin)) / 60) * 60 + 60;
+    start = Math.max(0, start);
+    end = Math.min(24 * 60, end);
+    if (end - start < 300) end = Math.min(24 * 60, start + 300);
+    const px = HOUR_PX / 60;
+
+    const layout = (items) => {
+        const out = [];
+        let cluster = [];
+        let clusterEnd = 0;
+        let laneEnds = [];
+        const flush = () => {
+            cluster.forEach((c) => (c.lanes = laneEnds.length));
+            out.push(...cluster);
+            cluster = [];
+            laneEnds = [];
+        };
+        items.forEach((m) => {
+            if (cluster.length && m.startMin >= clusterEnd) flush();
+            let lane = laneEnds.findIndex((e) => e <= m.startMin);
+            if (lane < 0) {
+                lane = laneEnds.length;
+                laneEnds.push(0);
+            }
+            laneEnds[lane] = m.endMin;
+            clusterEnd = Math.max(clusterEnd, m.endMin);
+            cluster.push({
+                ...m,
+                lane,
+                lanes: 1,
+                top: (m.startMin - start) * px,
+                height: Math.max((m.endMin - m.startMin) * px, 24),
+                live: m.day === todayShort && classState(m) === 'live',
+            });
+        });
+        flush();
+        return out;
+    };
+
+    const hours = [];
+    for (let t = start; t <= end; t += 60) hours.push({ t, top: (t - start) * px, label: formatTime(`${Math.floor(t / 60)}:00`).replace(':00', '') });
+
+    // Calendar dates of this week (Sun-start), so each column shows its day number.
+    const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    const dateOf = (day) => new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + Math.max(0, DAY_NAMES.indexOf(day)));
+    const cols = days.map((day) => ({
+        day,
+        date: dateOf(day).getDate(),
+        isToday: day === todayShort,
+        blocks: layout(inWeek.filter((m) => m.day === day)),
+    }));
+    const short = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+    return {
+        height: (end - start) * px,
+        hours,
+        cols,
+        rangeLabel: `${hours[0].label} – ${hours[hours.length - 1].label}`,
+        rangeText: `${short(dateOf(days[0]))} – ${short(dateOf(days[days.length - 1]))}`,
+        nowTop: nowMinutes >= start && nowMinutes <= end ? (nowMinutes - start) * px : null,
+    };
+});
 
 /* ---------- load ring ---------- */
 const loadBarColor = computed(() => {
@@ -422,6 +532,8 @@ const printSchedule = () => {
 // Dark mode uses the same frosted dark glass as the Assigned-subjects panel so
 // every card stays readable over the campus photo backdrop.
 const cardClass = computed(() => (isDark.value ? 'border-white/10 bg-[#0B1220]/60 shadow-xl shadow-black/20 backdrop-blur-xl' : 'border-slate-200 bg-white'));
+// Solid white sheet (navy in dark mode) used by the Today and stats cards, so they stay crisp over the campus photo.
+const glassClass = computed(() => (isDark.value ? 'border-white/10 bg-[#0B1220]/92 shadow-xl shadow-black/30' : 'border-slate-200/80 bg-white shadow-lg shadow-sky-900/10'));
 const mutedClass = computed(() => (isDark.value ? 'text-slate-400' : 'text-slate-500'));
 </script>
 
@@ -487,131 +599,324 @@ const mutedClass = computed(() => (isDark.value ? 'text-slate-400' : 'text-slate
             </div>
 
             <template v-else>
-                <!-- HERO -->
-                <section class="fx-card fx-calm relative mb-5 overflow-hidden rounded-3xl p-5 text-white shadow-xl ring-1 ring-white/30 sm:p-7" style="background: linear-gradient(120deg, #0f1b4d 0%, #1d4ed8 55%, #7c3aed 100%)">
-                    <div class="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-emerald-400/20 blur-3xl"></div>
-                    <div class="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-sky-300/20 blur-3xl"></div>
+                <!-- HERO — nametag: photo badge on the left, greeting + details on the right -->
+                <section class="nt" :class="{ 'nt--dark': isDark }" :style="accentStyle">
+                    <div class="nt-campus" aria-hidden="true"></div>
+                    <div class="nt-corner" aria-hidden="true"></div>
+                    <div class="nt-swoosh" aria-hidden="true"></div>
 
-                    <div class="relative flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
-                        <!-- Photo with upload -->
-                        <div class="shrink-0">
+                    <!-- Badge: profile photo with upload (faculty can only change their own) -->
+                    <div class="nt-badge">
+                        <div class="nt-badge-inner">
                             <button
                                 type="button"
-                                class="group relative block h-28 w-28 overflow-hidden rounded-full ring-4 ring-white/30 transition hover:ring-emerald-300/70 focus:outline-none focus-visible:ring-emerald-300 sm:h-32 sm:w-32"
+                                class="nt-photo group"
                                 :aria-label="faculty.photo_url ? 'Change profile photo' : 'Upload profile photo'"
                                 :disabled="uploading"
                                 @click="pickPhoto"
                             >
-                                <img v-if="faculty.photo_url" :src="faculty.photo_url" alt="Your profile photo" class="h-full w-full object-cover" />
-                                <span v-else class="flex h-full w-full items-center justify-center bg-white/15 text-5xl font-bold">{{ initials }}</span>
-                                <span class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 text-xs font-semibold opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100" :class="uploading ? '!opacity-100' : ''">
+                                <img v-if="faculty.photo_url" :src="faculty.photo_url" alt="Your profile photo" class="nt-photo-img" />
+                                <span v-else class="nt-photo-initial">{{ initials }}</span>
+                                <span class="nt-photo-overlay" :class="{ 'nt-photo-overlay--on': uploading }">
                                     <i :class="uploading ? 'pi pi-spin pi-spinner' : 'pi pi-camera'" class="text-lg"></i>
                                     {{ uploading ? 'Uploading…' : faculty.photo_url ? 'Change photo' : 'Add photo' }}
                                 </span>
                             </button>
                             <input ref="photoInput" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" @change="onPhotoChosen" />
-                            <button v-if="faculty.photo_url" type="button" class="mt-2 w-full text-[11px] text-white/70 underline-offset-2 hover:text-white hover:underline" @click="removePhoto">
-                                Remove photo
-                            </button>
+                            <button v-if="faculty.photo_url" type="button" class="nt-remove" @click="removePhoto">Remove photo</button>
+                        </div>
+                    </div>
+
+                    <div class="nt-body">
+                        <div class="nt-date">
+                            <svg class="nt-date-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="4.5" width="18" height="16.5" rx="3" />
+                                <path d="M3 10h18M8 2.5v4M16 2.5v4" />
+                            </svg>
+                            <span>{{ todayLong }}</span>
+                            <span class="nt-date-line"></span>
                         </div>
 
-                        <div class="min-w-0 flex-1">
-                            <p class="text-xs font-medium uppercase tracking-widest text-white/70">{{ todayLong }}</p>
-                            <h1 class="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">{{ greeting }}, {{ firstName }}!</h1>
-                            <p class="mt-1 truncate text-sm text-white/80">{{ faculty.full_name }}</p>
-                            <div class="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start">
-                                <span class="rounded-full bg-white/15 px-3 py-1 text-xs font-medium backdrop-blur">{{ faculty.college || 'General Education' }}</span>
-                                <span class="rounded-full bg-white/15 px-3 py-1 text-xs font-medium backdrop-blur">{{ faculty.employment_type }}</span>
-                                <span v-if="termLabel" class="rounded-full bg-emerald-400/25 px-3 py-1 text-xs font-medium backdrop-blur">{{ termLabel }}</span>
-                            </div>
-                            <p v-if="photoError" class="mt-2 text-xs font-medium text-amber-200">{{ photoError }}</p>
+                        <h1 class="nt-greeting">{{ greeting }}, {{ firstName }}!</h1>
+                        <p class="nt-name">{{ faculty.full_name }}</p>
+
+                        <div class="nt-pills">
+                            <span class="nt-pill nt-pill--soft">
+                                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3Zm-6 9.2v3.6c0 1.7 2.7 3.2 6 3.2s6-1.5 6-3.2v-3.6l-6 3.3-6-3.3Z" /></svg>
+                                {{ faculty.college || 'General Education' }}
+                            </span>
+                            <span v-if="faculty.employment_type" class="nt-pill nt-pill--soft">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+                                {{ faculty.employment_type }}
+                            </span>
+                            <span v-if="termLabel" class="nt-pill nt-pill--solid">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3" /><path d="M3 10h18M8 2.5v4M16 2.5v4" /></svg>
+                                {{ termLabel }}
+                            </span>
                         </div>
+                        <p v-if="photoError" class="nt-error">{{ photoError }}</p>
                     </div>
                 </section>
 
-                <!-- STATS -->
-                <div class="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
-                    <div class="fx-card rounded-2xl border p-4" :class="cardClass">
-                        <p class="text-xs font-medium uppercase tracking-wide" :class="mutedClass">Subjects</p>
-                        <p class="mt-1 text-3xl font-bold">{{ workload.assigned_subjects ?? 0 }}</p>
-                        <p class="text-xs" :class="mutedClass">assigned this term</p>
-                    </div>
-                    <div class="fx-card rounded-2xl border p-4" :class="cardClass">
-                        <p class="text-xs font-medium uppercase tracking-wide" :class="mutedClass">Hours / week</p>
-                        <p class="mt-1 text-3xl font-bold">{{ weekHours }}</p>
-                        <p class="text-xs" :class="mutedClass">of contact time</p>
-                    </div>
-                    <div class="fx-card rounded-2xl border p-4" :class="cardClass">
-                        <p class="text-xs font-medium uppercase tracking-wide" :class="mutedClass">Classes today</p>
-                        <p class="mt-1 text-3xl font-bold">{{ todaysClasses.length }}</p>
-                        <p class="text-xs" :class="mutedClass">{{ todayShort }}</p>
-                    </div>
-                    <div class="fx-card flex items-center gap-3 rounded-2xl border p-4" :class="cardClass">
-                        <svg viewBox="0 0 80 80" class="h-16 w-16 shrink-0 -rotate-90" aria-hidden="true">
-                            <circle cx="40" cy="40" :r="RING_R" fill="none" stroke-width="9" :stroke="isDark ? 'rgba(255,255,255,0.1)' : '#e2e8f0'" />
-                            <circle cx="40" cy="40" :r="RING_R" fill="none" stroke-width="9" stroke-linecap="round" :stroke="loadBarColor" :stroke-dasharray="RING_C" :stroke-dashoffset="ringOffset" style="transition: stroke-dashoffset 0.6s ease" />
+                <!-- TODAY (focus card) + STATS — playful pastel style -->
+                <div class="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-[1.45fr_1fr]">
+                    <section class="pz-today relative" :class="{ 'pz--dark': isDark }">
+                        <!-- decorations -->
+                        <svg class="pointer-events-none absolute left-[34%] top-1 hidden h-6 w-[38%] sm:block" viewBox="0 0 240 24" preserveAspectRatio="none" fill="none" aria-hidden="true">
+                            <path d="M0 14 C 30 0, 70 24, 110 10 S 190 2, 240 12" stroke="#fcd34d" stroke-width="3" stroke-linecap="round" />
                         </svg>
-                        <div class="min-w-0">
-                            <p class="text-xs font-medium uppercase tracking-wide" :class="mutedClass">Teaching load</p>
-                            <p class="text-xl font-bold leading-tight">
-                                {{ workload.current ?? 0 }}<span class="text-sm font-medium" :class="mutedClass"> / {{ workload.max ?? 0 }}</span>
-                            </p>
-                            <p class="text-xs" :class="mutedClass">{{ workload.unit_label }}</p>
-                        </div>
-                    </div>
-                </div>
+                        <svg class="pz-spark pointer-events-none absolute left-[27%] top-3 h-4 w-4" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0 14.5 9.5 24 12 14.5 14.5 12 24 9.5 14.5 0 12 9.5 9.5Z" /></svg>
+                        <svg class="pz-spark pointer-events-none absolute -left-1 top-[55%] h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0 14.5 9.5 24 12 14.5 14.5 12 24 9.5 14.5 0 12 9.5 9.5Z" /></svg>
 
-                <!-- TODAY + WEEK AT A GLANCE (fills the page instead of leaving it empty) -->
-                <div class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-5">
-                    <section class="fx-card rounded-2xl border p-4 lg:col-span-2" :class="cardClass">
-                        <h2 class="mb-3 flex items-center gap-2 text-base font-semibold"><i class="pi pi-sun text-amber-500"></i> Today</h2>
-                        <div v-if="!todaysClasses.length" class="rounded-xl border border-dashed p-6 text-center text-sm" :class="isDark ? 'border-white/15 text-slate-400' : 'border-slate-200 text-slate-400'">
-                            No classes today — enjoy your day!
+                        <div class="relative flex items-center justify-between gap-3">
+                            <div class="flex items-center gap-3">
+                                <!-- calendar + clock illustration -->
+                                <svg class="h-14 w-14 shrink-0" viewBox="0 0 64 64" aria-hidden="true">
+                                    <defs>
+                                        <linearGradient id="pzCalTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa" /><stop offset="1" stop-color="#2563eb" /></linearGradient>
+                                    </defs>
+                                    <rect x="6" y="10" width="46" height="44" rx="9" fill="#fff" stroke="#93c5fd" stroke-width="2.5" />
+                                    <path d="M6 22v-3a9 9 0 0 1 9-9h28a9 9 0 0 1 9 9v3Z" fill="url(#pzCalTop)" />
+                                    <rect x="16" y="4" width="5" height="12" rx="2.5" fill="#1d4ed8" /><rect x="37" y="4" width="5" height="12" rx="2.5" fill="#1d4ed8" />
+                                    <circle cx="44" cy="44" r="15" fill="#fff" stroke="#3b82f6" stroke-width="3" />
+                                    <path d="M44 35v9l6 3.5" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                                <div>
+                                    <h2 class="pz-title text-xl font-extrabold leading-tight">Today</h2>
+                                    <p class="text-xs" :class="mutedClass">{{ todayLong }}</p>
+                                </div>
+                            </div>
+                            <button type="button" class="pz-chip" :aria-expanded="todayOpen" @click="todayOpen = !todayOpen">
+                                {{ todaysClasses.length }} {{ todaysClasses.length === 1 ? 'class' : 'classes' }}<template v-if="todaysClasses.length"> · {{ todayHours }} {{ todayHours === 1 ? 'hr' : 'hrs' }}</template>
+                                <svg viewBox="0 0 12 12" class="h-3 w-3 transition-transform" :class="todayOpen ? '' : '-rotate-90'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5" /></svg>
+                            </button>
                         </div>
-                        <ul v-else class="space-y-2">
-                            <li
-                                v-for="m in todaysClasses"
-                                :key="m.key"
-                                class="fx-lift flex items-center gap-3 rounded-xl border p-3"
-                                :class="[
-                                    classState(m) === 'live' ? (isDark ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-emerald-300 bg-emerald-50') : (isDark ? 'border-white/10' : 'border-slate-200'),
-                                    classState(m) === 'done' ? 'opacity-55' : '',
-                                ]"
-                            >
-                                <div class="w-20 shrink-0 text-xs font-semibold leading-tight">
-                                    {{ formatTime(m.start) }}<br /><span :class="mutedClass" class="font-normal">to {{ formatTime(m.end) }}</span>
-                                </div>
-                                <div class="min-w-0 flex-1">
-                                    <p class="truncate text-sm font-semibold">{{ m.code }} <span class="font-normal" :class="mutedClass">· {{ m.section }}</span></p>
-                                    <p class="truncate text-xs" :class="mutedClass"><i :class="m.online ? 'pi pi-video' : 'pi pi-map-marker'" class="mr-1 text-[10px]"></i>{{ m.online ? 'Online' : m.room }}</p>
-                                </div>
-                                <span v-if="classState(m) === 'live'" class="rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">Now</span>
-                                <span v-else-if="classState(m) === 'done'" class="text-[10px] font-semibold uppercase" :class="mutedClass">Done</span>
-                            </li>
-                        </ul>
-                    </section>
 
-                    <section class="fx-card rounded-2xl border p-4 lg:col-span-3" :class="cardClass">
-                        <h2 class="mb-3 flex items-center gap-2 text-base font-semibold"><i class="pi pi-calendar text-blue-500"></i> My week</h2>
-                        <div class="grid gap-2" :style="{ gridTemplateColumns: `repeat(${week.length}, minmax(0, 1fr))` }">
-                            <div
-                                v-for="d in week"
-                                :key="d.day"
-                                class="fx-lift flex min-h-[8.5rem] flex-col rounded-xl border p-2"
-                                :class="d.isToday ? (isDark ? 'border-emerald-400/60 bg-emerald-400/10' : 'border-emerald-300 bg-emerald-50') : (isDark ? 'border-white/10' : 'border-slate-200')"
-                            >
-                                <p class="text-center text-[11px] font-bold uppercase tracking-wide" :class="d.isToday ? 'text-emerald-600' : mutedClass">{{ d.day }}</p>
-                                <div class="mt-1.5 flex flex-1 flex-col gap-1">
-                                    <div v-for="m in d.items" :key="m.key" class="rounded-md px-1.5 py-1 text-[10px] leading-tight" :class="isDark ? 'bg-blue-400/15' : 'bg-blue-50'" :title="`${m.code} · ${formatTime(m.start)}–${formatTime(m.end)}`">
-                                        <p class="truncate font-semibold">{{ m.code }}</p>
-                                        <p :class="mutedClass">{{ formatTime(m.start).replace(':00', '') }}</p>
+                        <div v-show="todayOpen" class="relative mt-4">
+                            <!-- no class today -->
+                            <div v-if="!todaysClasses.length" class="pz-empty flex items-center gap-4 rounded-2xl p-5">
+                                <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-amber-300/40 text-amber-500"><i class="pi pi-sun text-xl"></i></span>
+                                <div>
+                                    <p class="font-semibold">No classes today — enjoy your day!</p>
+                                    <p class="text-xs" :class="mutedClass">{{ nextClass ? 'Your next class is below.' : 'Nothing else is scheduled this week.' }}</p>
+                                </div>
+                            </div>
+
+                            <ul v-else class="space-y-2.5">
+                                <li v-for="m in todaysClasses" :key="m.key">
+                                    <!-- live class -->
+                                    <div v-if="classState(m) === 'live'" class="pz-live flex items-center gap-4 rounded-2xl p-4">
+                                        <div class="shrink-0 pr-4 text-center pz-divider">
+                                            <p class="whitespace-nowrap text-xl font-extrabold leading-none text-emerald-600">{{ minutesLeft(m) }}</p>
+                                            <p class="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-bold uppercase tracking-wider" :class="mutedClass">
+                                                left
+                                                <svg viewBox="0 0 16 16" class="h-3 w-3 text-emerald-500" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.2 1.4" /></svg>
+                                            </p>
+                                        </div>
+                                        <div class="min-w-0 flex-1">
+                                            <p class="truncate text-base font-bold">{{ m.code }} <span class="font-normal" :class="mutedClass">· {{ m.section }}</span></p>
+                                            <p class="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs" :class="mutedClass">
+                                                <span class="inline-flex items-center gap-1"><i class="pi pi-clock text-[10px]"></i>{{ formatTime(m.start) }} – {{ formatTime(m.end) }}</span>
+                                                <span class="inline-flex items-center gap-1"><i :class="m.online ? 'pi pi-video' : 'pi pi-map-marker'" class="text-[10px]"></i>{{ m.online ? 'Online' : m.room }}</span>
+                                            </p>
+                                            <div class="mt-2 h-2 overflow-hidden rounded-full bg-emerald-200/70">
+                                                <div class="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-500" :style="{ width: liveProgress(m) + '%' }"></div>
+                                            </div>
+                                        </div>
+                                        <span class="relative shrink-0 self-start">
+                                            <span class="block rounded-full bg-emerald-500 px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-white shadow-md shadow-emerald-500/40">Now</span>
+                                            <svg class="absolute -right-2 -top-2 h-4 w-4 text-emerald-500" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 1v3M13.5 3l-2 2.2M15 8h-3" /></svg>
+                                        </span>
                                     </div>
-                                    <p v-if="!d.items.length" class="my-auto text-center text-[10px]" :class="mutedClass">Free</p>
-                                </div>
+
+                                    <!-- upcoming / finished class -->
+                                    <div v-else class="pz-row flex items-center gap-3 rounded-2xl px-3 py-2.5" :class="classState(m) === 'done' ? 'opacity-55' : ''" :style="{ borderLeftColor: colorFor(m.collegeId) }">
+                                        <div class="w-[4.75rem] shrink-0 text-xs font-bold leading-tight">
+                                            {{ formatTime(m.start) }}<br /><span class="font-medium" :class="mutedClass">to {{ formatTime(m.end) }}</span>
+                                        </div>
+                                        <div class="min-w-0 flex-1">
+                                            <p class="truncate text-sm font-bold">{{ m.code }} <span class="font-normal" :class="mutedClass">· {{ m.section }}</span></p>
+                                            <p class="truncate text-xs" :class="mutedClass"><i :class="m.online ? 'pi pi-video' : 'pi pi-map-marker'" class="mr-1 text-[10px]"></i>{{ m.online ? 'Online' : m.room }}</p>
+                                        </div>
+                                        <span class="shrink-0 text-[10px] font-semibold uppercase" :class="mutedClass">{{ classState(m) === 'done' ? 'Done' : startsIn(m) }}</span>
+                                    </div>
+                                </li>
+                            </ul>
+                        </div>
+
+                        <!-- next up -->
+                        <div v-if="nextClass" class="pz-next relative mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl px-4 py-3">
+                            <svg class="h-9 w-9 shrink-0" viewBox="0 0 36 36" aria-hidden="true">
+                                <defs><linearGradient id="pzOr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbbf24" /><stop offset="1" stop-color="#f59e0b" /></linearGradient></defs>
+                                <circle cx="18" cy="18" r="16" fill="url(#pzOr)" />
+                                <circle cx="18" cy="18" r="11.5" fill="#fff" />
+                                <path d="M18 11.5V18l4.5 2.6" fill="none" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <div class="min-w-0 flex-1">
+                                <p class="text-[10px] font-extrabold uppercase tracking-wider text-orange-500">Next up</p>
+                                <p class="text-sm font-bold sm:truncate">{{ nextClass.when }} · {{ formatTime(nextClass.start) }} – {{ formatTime(nextClass.end) }}</p>
+                            </div>
+                            <div class="min-w-0 basis-full pl-12 text-xs sm:basis-auto sm:pl-0 sm:text-right">
+                                <p class="truncate font-bold">{{ nextClass.code }} · {{ nextClass.section }}</p>
+                                <p class="truncate" :class="mutedClass">{{ nextClass.online ? 'Online' : nextClass.room }}</p>
                             </div>
                         </div>
                     </section>
+
+                    <!-- stats: pastel tiles with illustrated icons -->
+                    <div class="grid grid-cols-2 gap-3" :class="{ 'pz--dark': isDark }">
+                        <div v-for="s in stats" :key="s.key" class="pz-tile flex items-center justify-between gap-2" :class="'pz-tile--' + s.tone">
+                            <div class="min-w-0">
+                                <p class="text-[10.5px] font-extrabold uppercase tracking-wider" :class="mutedClass">{{ s.label }}</p>
+                                <p class="mt-0.5 text-3xl font-extrabold leading-tight">{{ s.value }}</p>
+                                <p class="text-xs" :class="mutedClass">{{ s.note }}</p>
+                            </div>
+
+                            <!-- subjects: checklist -->
+                            <svg v-if="s.key === 'subjects'" class="h-14 w-14 shrink-0" viewBox="0 0 64 64" aria-hidden="true">
+                                <rect x="10" y="9" width="44" height="50" rx="8" fill="#fff" stroke="#60a5fa" stroke-width="3" />
+                                <rect x="22" y="4" width="20" height="11" rx="4" fill="#3b82f6" />
+                                <g fill="none" stroke="#2563eb" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="m17 27 3.2 3.2L26 24M17 38l3.2 3.2L26 35M17 49l3.2 3.2L26 46" />
+                                </g>
+                                <g stroke="#93c5fd" stroke-width="3.2" stroke-linecap="round"><path d="M32 27h14M32 38h14M32 49h14" /></g>
+                            </svg>
+                            <!-- hours: alarm clock -->
+                            <svg v-else-if="s.key === 'hours'" class="h-14 w-14 shrink-0" viewBox="0 0 64 64" aria-hidden="true">
+                                <defs><linearGradient id="pzPur" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa" /><stop offset="1" stop-color="#7c3aed" /></linearGradient></defs>
+                                <circle cx="14" cy="14" r="8" fill="#7c3aed" /><circle cx="50" cy="14" r="8" fill="#7c3aed" />
+                                <circle cx="32" cy="35" r="23" fill="url(#pzPur)" />
+                                <circle cx="32" cy="35" r="17" fill="#fff" />
+                                <path d="M32 24v11l7 4.5" fill="none" stroke="#6d28d9" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+                                <path d="M20 58l5-6M44 58l-5-6" stroke="#6d28d9" stroke-width="3.4" stroke-linecap="round" />
+                            </svg>
+                            <!-- classes today: calendar with check -->
+                            <svg v-else class="h-14 w-14 shrink-0" viewBox="0 0 64 64" aria-hidden="true">
+                                <defs><linearGradient id="pzGrn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4ade80" /><stop offset="1" stop-color="#16a34a" /></linearGradient></defs>
+                                <rect x="6" y="10" width="52" height="48" rx="10" fill="#fff" stroke="#86efac" stroke-width="3" />
+                                <path d="M6 24v-4a10 10 0 0 1 10-10h32a10 10 0 0 1 10 10v4Z" fill="url(#pzGrn)" />
+                                <rect x="17" y="4" width="5" height="12" rx="2.5" fill="#15803d" /><rect x="42" y="4" width="5" height="12" rx="2.5" fill="#15803d" />
+                                <circle cx="32" cy="42" r="12" fill="url(#pzGrn)" />
+                                <path d="m26 42 4.5 4.5L39 37.5" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                        </div>
+
+                        <!-- teaching load -->
+                        <div class="pz-tile pz-tile--peach flex items-center gap-3">
+                            <div class="relative h-16 w-16 shrink-0">
+                                <svg viewBox="0 0 80 80" class="h-full w-full -rotate-90" aria-hidden="true">
+                                    <circle cx="40" cy="40" :r="RING_R" fill="none" stroke-width="10" :stroke="isDark ? 'rgba(255,255,255,0.12)' : '#fff'" />
+                                    <circle cx="40" cy="40" :r="RING_R" fill="none" stroke-width="10" stroke-linecap="round" :stroke="loadBarColor" :stroke-dasharray="RING_C" :stroke-dashoffset="ringOffset" style="transition: stroke-dashoffset 0.6s ease" />
+                                </svg>
+                                <span class="absolute inset-0 flex items-center justify-center text-xs font-extrabold">{{ Math.round(workload.percent ?? 0) }}%</span>
+                            </div>
+                            <div class="min-w-0">
+                                <p class="text-[10.5px] font-extrabold uppercase tracking-wider" :class="mutedClass">Teaching load</p>
+                                <p class="text-xl font-extrabold leading-tight">
+                                    {{ workload.current ?? 0 }}<span class="text-sm font-medium" :class="mutedClass"> / {{ workload.max ?? 0 }}</span>
+                                </p>
+                                <p class="text-xs" :class="mutedClass">{{ unitsLeft }} {{ workload.unit_label }} left</p>
+                            </div>
+                        </div>
+                    </div>
                 </div>
+
+                <!-- MY WEEK (calendar view) -->
+                <section class="cal-card mb-5" :class="{ 'cal-card--dark': isDark }" :style="accentStyle">
+                    <span class="cal-ring cal-ring--l" aria-hidden="true"></span>
+                    <span class="cal-ring cal-ring--r" aria-hidden="true"></span>
+
+                    <!-- header strip in the college color -->
+                    <div class="cal-head">
+                        <div class="flex items-center gap-3">
+                            <div class="w-12 shrink-0 overflow-hidden rounded-xl bg-white text-center text-slate-900 shadow-md">
+                                <div class="bg-red-500 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white">{{ monthShort }}</div>
+                                <div class="py-0.5 text-lg font-bold leading-tight">{{ now.getDate() }}</div>
+                            </div>
+                            <div>
+                                <h2 class="text-base font-bold">My week</h2>
+                                <p class="text-xs text-white/80">{{ monthLong }}<template v-if="timetable"> · {{ timetable.rangeText }}</template></p>
+                            </div>
+                        </div>
+                        <span v-if="timetable" class="rounded-full bg-white/20 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur">{{ timetable.rangeLabel }}</span>
+                    </div>
+
+                    <div class="cal-body">
+                    <div v-if="!timetable" class="rounded-xl border border-dashed p-6 text-center text-sm" :class="isDark ? 'border-white/15 text-slate-400' : 'border-slate-200 text-slate-400'">
+                        No classes scheduled yet.
+                    </div>
+                    <div v-else class="overflow-x-auto">
+                        <div class="min-w-[600px] pb-3">
+                            <!-- day headers: weekday + date number, today circled -->
+                            <div class="grid" :style="{ gridTemplateColumns: `3.5rem repeat(${timetable.cols.length}, minmax(0, 1fr))` }">
+                                <div></div>
+                                <div v-for="c in timetable.cols" :key="'h-' + c.day" class="flex flex-col items-center gap-1 pb-2">
+                                    <span class="text-[10.5px] font-bold uppercase tracking-wider" :class="c.isToday ? 'text-emerald-600' : mutedClass">{{ c.day }}</span>
+                                    <span
+                                        class="flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold"
+                                        :class="c.isToday ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/40' : ''"
+                                    >{{ c.date }}</span>
+                                </div>
+                            </div>
+
+                            <div class="relative grid pt-2" :style="{ gridTemplateColumns: `3.5rem repeat(${timetable.cols.length}, minmax(0, 1fr))` }">
+                                <!-- time gutter -->
+                                <div class="relative" :style="{ height: timetable.height + 'px' }">
+                                    <span v-for="h in timetable.hours" :key="'g-' + h.t" class="absolute left-0 -translate-y-1/2 text-[10.5px] font-medium" :class="mutedClass" :style="{ top: h.top + 'px' }">{{ h.label }}</span>
+                                </div>
+
+                                <!-- day columns -->
+                                <div
+                                    v-for="c in timetable.cols"
+                                    :key="'c-' + c.day"
+                                    class="relative border-l last:border-r"
+                                    :class="[
+                                        isDark ? 'border-white/10' : 'border-slate-200',
+                                        c.isToday ? (isDark ? 'bg-emerald-400/[0.07]' : 'bg-emerald-50/80') : (isDark ? 'bg-white/[0.03]' : 'bg-white/55'),
+                                    ]"
+                                    :style="{ height: timetable.height + 'px' }"
+                                >
+                                    <!-- current time -->
+                                    <div v-if="c.isToday && timetable.nowTop !== null" class="pointer-events-none absolute left-0 right-0 z-20" :style="{ top: timetable.nowTop + 'px' }">
+                                        <span class="absolute -left-1.5 -top-[5px] h-2.5 w-2.5 rounded-full bg-red-500"></span>
+                                        <span class="block h-0.5 w-full bg-red-500"></span>
+                                    </div>
+
+                                    <div
+                                        v-for="b in c.blocks"
+                                        :key="b.key"
+                                        class="absolute z-10 overflow-hidden rounded-lg px-2 py-1 text-[11px] leading-tight shadow-sm"
+                                        :class="b.live ? 'ring-2 ring-emerald-500' : ''"
+                                        :style="{
+                                            top: b.top + 1 + 'px',
+                                            height: b.height - 3 + 'px',
+                                            left: `calc(${(b.lane / b.lanes) * 100}% + 3px)`,
+                                            width: `calc(${100 / b.lanes}% - 6px)`,
+                                            ...collegeSoftStyle(colorFor(b.collegeId), isDark),
+                                            borderWidth: '1px 1px 1px 4px',
+                                            ...(b.online ? { borderStyle: 'dashed solid dashed solid' } : { borderStyle: 'solid' }),
+                                        }"
+                                        :title="`${b.code} · ${b.section} · ${formatTime(b.start)}–${formatTime(b.end)}`"
+                                    >
+                                        <p class="truncate font-bold">{{ b.code }}</p>
+                                        <p class="truncate opacity-85">{{ b.section }} · {{ b.online ? 'Online' : b.room }}</p>
+                                        <p class="truncate font-semibold opacity-85">{{ formatTime(b.start).replace(':00', '') }} – {{ formatTime(b.end).replace(':00', '') }}</p>
+                                    </div>
+                                </div>
+
+                                <!-- hour lines across the day columns (under the blocks) -->
+                                <div
+                                    v-for="h in timetable.hours"
+                                    :key="'l-' + h.t"
+                                    class="pointer-events-none absolute right-0 border-t"
+                                    :class="isDark ? 'border-white/10' : 'border-slate-200'"
+                                    :style="{ top: `calc(0.5rem + ${h.top}px)`, left: '3.5rem' }"
+                                ></div>
+                            </div>
+                        </div>
+                    </div>
+                    </div>
+                </section>
 
                 <!-- Tentative notice -->
                 <div
@@ -624,15 +929,15 @@ const mutedClass = computed(() => (isDark.value ? 'text-slate-400' : 'text-slate
                 </div>
 
                 <!-- Subjects sit on a frosted-glass panel so they read cleanly over the photo -->
-                <div class="fx-card fx-calm rounded-3xl border p-4 shadow-xl backdrop-blur-xl sm:p-5" :class="isDark ? 'border-white/10 bg-[#0B1220]/55 shadow-black/20' : 'border-white/80 bg-white/60 shadow-sky-500/15'">
+                <div class="subj-panel rounded-3xl p-4 sm:p-5">
                 <!-- View toggle -->
                 <div class="mb-3 flex items-center justify-between">
-                    <h2 class="text-base font-semibold">Assigned subjects</h2>
+                    <h2 class="text-lg font-bold text-white">Assigned subjects</h2>
                     <div class="flex flex-wrap items-center justify-end gap-2">
                     <button
                         type="button"
                         class="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                        :class="isDark ? 'bg-white/10 text-slate-200 hover:bg-white/20' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+                        :class="'bg-white/15 text-white hover:bg-white/25'"
                         :disabled="!placements.length"
                         title="Print my schedule"
                         @click="printSchedule"
@@ -640,13 +945,13 @@ const mutedClass = computed(() => (isDark.value ? 'text-slate-400' : 'text-slate
                         <i class="pi pi-print text-[12px]"></i>
                         Print
                     </button>
-                    <div class="inline-flex rounded-lg p-0.5" :class="isDark ? 'bg-white/10' : 'bg-slate-100'">
+                    <div class="inline-flex rounded-lg bg-white/15 p-0.5">
                         <button
                             v-for="opt in [{ v: 'cards', l: 'Cards' }, { v: 'table', l: 'Table' }, { v: 'grid', l: 'Weekly grid' }]"
                             :key="opt.v"
                             type="button"
                             class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
-                            :class="view === opt.v ? 'bg-emerald-500 text-white' : (isDark ? 'text-slate-400' : 'text-slate-500')"
+                            :class="view === opt.v ? 'bg-emerald-500 text-white' : 'text-white/80 hover:text-white'"
                             @click="view = opt.v"
                         >
                             {{ opt.l }}
@@ -657,8 +962,7 @@ const mutedClass = computed(() => (isDark.value ? 'text-slate-400' : 'text-slate
 
                 <div
                     v-if="!placements.length"
-                    class="rounded-xl border border-dashed p-8 text-center text-sm"
-                    :class="isDark ? 'border-white/15 text-slate-400' : 'border-slate-200 text-slate-400'"
+                    class="rounded-xl border border-dashed border-white/40 p-8 text-center text-sm text-white/85"
                 >
                     No subjects have been assigned to you for this semester yet.
                 </div>
@@ -671,7 +975,7 @@ const mutedClass = computed(() => (isDark.value ? 'text-slate-400' : 'text-slate
                         class="fx-card relative overflow-hidden rounded-2xl border p-4 pl-5"
                         :class="cardClass"
                     >
-                        <span class="absolute inset-y-0 left-0 w-1.5" :class="p.status === 'Scheduled' ? 'bg-emerald-500' : 'bg-amber-400'"></span>
+                        <span class="absolute inset-y-0 left-0 w-1.5" :style="{ backgroundColor: colorFor(p.college_id) }"></span>
                         <div class="flex items-start justify-between gap-2">
                             <div class="min-w-0">
                                 <p class="text-lg font-bold leading-tight">{{ p.subject_code }}</p>
@@ -749,12 +1053,9 @@ const mutedClass = computed(() => (isDark.value ? 'text-slate-400' : 'text-slate
                     </Column>
                 </DataTable>
 
-                <FacultyWeekGrid
-                    v-else
-                    :placements="placements"
-                    :scheduling-window="schedulingWindow"
-                    :is-dark="isDark"
-                />
+                <div v-else class="rounded-2xl p-2" :class="isDark ? 'bg-[#0B1220]/60' : 'bg-white'">
+                    <FacultyWeekGrid :placements="placements" :scheduling-window="schedulingWindow" :is-dark="isDark" />
+                </div>
                 </div>
             </template>
 
@@ -800,6 +1101,499 @@ const mutedClass = computed(() => (isDark.value ? 'text-slate-400' : 'text-slate
 }
 .sched-table-dark :deep(.p-datatable-tbody > tr:hover) {
     background: rgba(255, 255, 255, 0.09) !important;
+}
+
+/* ===== Nametag header =====
+   Colored by the faculty's College Color (--nt-* vars set from
+   collegeAccentVars in the script). Light card, deep-shade badge with the
+   profile photo, a brighter swoosh behind it, greeting + details on the right.
+   Fallback values keep the original blue if the vars are ever missing. */
+.nt {
+    --nt-base: #2563eb;
+    --nt-light: #60a5fa;
+    --nt-deep: #0b3bb5;
+    --nt-deeper: #0a2a8c;
+    --nt-ink: #0b1f66;
+    --nt-tint: rgba(37, 99, 235, 0.2);
+    --nt-wash: rgba(37, 99, 235, 0.14);
+    --nt-on: #fff;
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    margin-bottom: 1.25rem;
+    overflow: hidden;
+    border-radius: 1.6rem;
+    border: 1.5px solid var(--nt-base);
+    /* frosted glass: see-through, with the page backdrop blurred behind it */
+    background: linear-gradient(100deg, rgba(255, 255, 255, 0.82) 0%, rgba(255, 255, 255, 0.6) 55%, rgba(255, 255, 255, 0.3) 100%);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+    box-shadow: 0 16px 34px -16px var(--nt-base);
+    color: var(--nt-ink);
+}
+.nt--dark {
+    border-color: var(--nt-base);
+    background: linear-gradient(100deg, rgba(11, 18, 32, 0.78) 0%, rgba(11, 18, 32, 0.55) 60%, rgba(11, 18, 32, 0.35) 100%);
+    box-shadow: 0 16px 34px -16px rgba(0, 0, 0, 0.6);
+    color: #fff;
+}
+
+/* the building: sharp and full-strength, fading out toward the text */
+.nt-campus {
+    position: absolute;
+    inset: 0 0 0 45%;
+    background: url('/bg.png') right center / cover no-repeat;
+    opacity: 1;
+    filter: saturate(1.12) contrast(1.06);
+    /* short fade only at the left edge — the rest of the photo is fully visible */
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 28%);
+    mask-image: linear-gradient(to right, transparent 0%, #000 28%);
+    pointer-events: none;
+}
+/* dark mode: the same night photo the page backdrop uses */
+.nt--dark .nt-campus {
+    background-image: url('/bg-dark.png');
+}
+/* corner accent, top-right */
+.nt-corner {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 5rem;
+    height: 2.6rem;
+    border-bottom-left-radius: 100%;
+    background: linear-gradient(135deg, var(--nt-light), var(--nt-base));
+    opacity: 0.9;
+    pointer-events: none;
+}
+
+/* badge + the brighter swoosh behind it */
+.nt-swoosh,
+.nt-badge {
+    border-radius: 0 42% 42% 0 / 0 50% 50% 0;
+}
+.nt-swoosh {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 10.2rem;
+    background: linear-gradient(160deg, var(--nt-light), var(--nt-base));
+}
+.nt-badge {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    width: 9.4rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.1rem 0.8rem 1.1rem 0.4rem;
+    background: linear-gradient(160deg, var(--nt-deeper) 0%, var(--nt-deep) 100%);
+    box-shadow: 6px 0 16px -8px rgba(0, 0, 0, 0.5);
+}
+.nt-badge-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+.nt-photo {
+    position: relative;
+    display: block;
+    width: 6.4rem;
+    height: 6.4rem;
+    overflow: hidden;
+    border-radius: 9999px;
+    border: 4px solid #fff;
+    background: rgba(255, 255, 255, 0.15);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28), 0 8px 20px -8px rgba(0, 0, 0, 0.5);
+    transition: box-shadow 0.2s ease;
+}
+.nt-photo:hover,
+.nt-photo:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 8px 20px -8px rgba(0, 0, 0, 0.5);
+}
+.nt-photo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.nt-photo-initial {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    font-size: 2.4rem;
+    font-weight: 700;
+    color: #fff;
+}
+.nt-photo-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: 0.66rem;
+    font-weight: 600;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+.nt-photo:hover .nt-photo-overlay,
+.nt-photo:focus-visible .nt-photo-overlay,
+.nt-photo-overlay--on {
+    opacity: 1;
+}
+.nt-remove {
+    margin-top: 0.4rem;
+    font-size: 0.64rem;
+    color: rgba(255, 255, 255, 0.78);
+    text-underline-offset: 2px;
+}
+.nt-remove:hover {
+    color: #fff;
+    text-decoration: underline;
+}
+
+/* right-hand details */
+.nt-body {
+    position: relative;
+    z-index: 1;
+    min-width: 0;
+    flex: 1;
+    padding: 1.1rem 4rem 1.1rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+.nt-date {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #52607a;
+}
+.nt--dark .nt-date {
+    color: #cbd5e1;
+}
+.nt-date-icon {
+    width: 1.3rem;
+    height: 1.3rem;
+    flex: none;
+    color: var(--nt-base);
+}
+.nt-date-line {
+    height: 1px;
+    flex: 1;
+    max-width: 18rem;
+    background: linear-gradient(to right, rgba(82, 96, 122, 0.35), transparent);
+}
+.nt-greeting {
+    margin-top: 0.25rem;
+    font-size: clamp(1.25rem, 2.8vw, 1.85rem);
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--nt-ink);
+}
+.nt--dark .nt-greeting {
+    color: #fff;
+}
+.nt-name {
+    display: flex;
+    align-items: center;
+    margin-top: 0.3rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #5f6d86;
+}
+.nt--dark .nt-name {
+    color: #cbd5e1;
+}
+.nt-name::after {
+    content: '';
+    width: 1px;
+    height: 1.1rem;
+    margin-left: 0.8rem;
+    background: rgba(82, 96, 122, 0.45);
+}
+.nt-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-top: 0.7rem;
+}
+.nt-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.32rem 0.8rem;
+    border-radius: 9999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    line-height: 1.2;
+}
+.nt-pill svg {
+    width: 0.95rem;
+    height: 0.95rem;
+    flex: none;
+}
+.nt-pill--soft {
+    background: var(--nt-tint);
+    color: var(--nt-ink);
+}
+.nt-pill--solid {
+    background: var(--nt-base);
+    color: var(--nt-on);
+    box-shadow: 0 5px 12px -6px var(--nt-base);
+}
+.nt--dark .nt-pill--soft {
+    background: rgba(255, 255, 255, 0.12);
+    color: #e2e8f0;
+}
+.nt-error {
+    margin-top: 0.4rem;
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: #b45309;
+}
+.nt--dark .nt-error {
+    color: #fde68a;
+}
+
+/* phones: badge goes on top, details below */
+@media (max-width: 640px) {
+    .nt {
+        flex-direction: column;
+        border-radius: 1.3rem;
+    }
+    .nt-swoosh,
+    .nt-badge {
+        border-radius: 0 0 50% 50% / 0 0 1.4rem 1.4rem;
+    }
+    .nt-swoosh {
+        display: none;
+    }
+    .nt-badge {
+        width: 100%;
+        padding: 1rem 1rem 1.5rem;
+        border-bottom: 6px solid var(--nt-light);
+    }
+    .nt-body {
+        padding: 1rem 1.1rem 1.25rem;
+        align-items: center;
+        text-align: center;
+    }
+    .nt-date-line,
+    .nt-name::after,
+    .nt-corner {
+        display: none;
+    }
+    .nt-pills {
+        justify-content: center;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nt-photo,
+    .nt-photo-overlay {
+        transition: none;
+    }
+}
+
+/* ===== Assigned subjects panel — same look as the Dashboard "Quick Actions"
+   card: blue gradient, faint dot pattern, red accent line along the bottom. */
+.subj-panel {
+    position: relative;
+    overflow: hidden;
+    border-bottom: 4px solid #ef3340;
+    background:
+        radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1.3px) 0 0 / 12px 12px,
+        linear-gradient(135deg, #1b2cc1 0%, #2563eb 55%, #0ea5e9 100%);
+    box-shadow: 0 10px 24px -10px rgba(2, 30, 84, 0.5);
+}
+
+/* ===== My week — desk-calendar card =====
+   Solid sheet, header strip in the College Color (--nt-* vars from
+   accentStyle), and binder rings along the top edge. */
+.cal-card {
+    position: relative;
+    border-radius: 1.5rem;
+    background: #ffffff;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    box-shadow: 0 18px 36px -20px var(--nt-base, #2563eb), 0 2px 6px rgba(15, 23, 42, 0.06);
+    color: #0f172a;
+}
+.cal-card--dark {
+    background: rgba(11, 18, 32, 0.94);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: #fff;
+}
+.cal-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1.1rem 1.25rem 1rem;
+    border-radius: 1.5rem 1.5rem 0 0;
+    color: #fff;
+    background:
+        radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1.3px) 0 0 / 12px 12px,
+        linear-gradient(135deg, var(--nt-deeper, #0a2a8c) 0%, var(--nt-deep, #0b3bb5) 55%, var(--nt-base, #2563eb) 100%);
+}
+.cal-body {
+    padding: 1.1rem 1.25rem 1.25rem;
+}
+.cal-ring {
+    position: absolute;
+    top: -8px;
+    z-index: 5;
+    width: 12px;
+    height: 28px;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #f8fafc, #cbd5e1 55%, #94a3b8);
+    border: 2px solid rgba(15, 23, 42, 0.55);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+.cal-ring--l {
+    left: 12%;
+}
+.cal-ring--r {
+    right: 12%;
+}
+
+/* ===== Today + stats — playful pastel style ===== */
+.pz-today {
+    padding: 1.1rem 1.25rem 1.25rem;
+    border-radius: 1.75rem;
+    background: linear-gradient(135deg, #ffffff 0%, #eef7ff 100%);
+    border: 1.5px solid rgba(147, 197, 253, 0.65);
+    box-shadow: 0 16px 32px -18px rgba(59, 130, 246, 0.55), inset 0 1px 0 #fff;
+    color: #0f172a;
+}
+.pz-spark {
+    fill: #fbbf24;
+}
+.pz-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.8rem;
+    border-radius: 9999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #2563eb;
+    background: #e0f0ff;
+    border: 1px solid #bfdbfe;
+}
+.pz-live {
+    background: linear-gradient(100deg, #dcfce7 0%, #f0fdf4 100%);
+    border: 1px solid #bbf7d0;
+    border-left: 6px solid #4ade80;
+}
+.pz-divider {
+    border-right: 1px solid rgba(34, 197, 94, 0.25);
+}
+.pz-row {
+    background: rgba(255, 255, 255, 0.8);
+    border: 1px solid #e2e8f0;
+    border-left: 6px solid #cbd5e1;
+}
+.pz-empty {
+    background: rgba(255, 255, 255, 0.7);
+    border: 1.5px dashed #bfdbfe;
+}
+.pz-next {
+    background: linear-gradient(100deg, #fff1cf 0%, #fff7e6 100%);
+    border: 1px solid #fde4a8;
+    color: #422006;
+}
+
+.pz-tile {
+    padding: 0.9rem 1rem;
+    border-radius: 1.5rem;
+    border: 1.5px solid transparent;
+    box-shadow: 0 12px 26px -16px rgba(15, 23, 42, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    color: #0f172a;
+}
+.pz-tile--blue {
+    background: linear-gradient(145deg, #e3f3ff, #c3e4ff);
+    border-color: #a8d6fb;
+}
+.pz-tile--purple {
+    background: linear-gradient(145deg, #f0ecff, #ddd2ff);
+    border-color: #cbbdf8;
+}
+.pz-tile--green {
+    background: linear-gradient(145deg, #e1fbe9, #c0f0d2);
+    border-color: #a5e4bd;
+}
+.pz-tile--peach {
+    background: linear-gradient(145deg, #fff6df, #ffe4b5);
+    border-color: #fbd48c;
+}
+
+/* dark mode: same colors, deep and translucent */
+.pz--dark.pz-today,
+.pz--dark .pz-today {
+    background: linear-gradient(135deg, rgba(11, 18, 32, 0.94), rgba(14, 28, 66, 0.9));
+    border-color: rgba(96, 165, 250, 0.35);
+    color: #fff;
+}
+.pz--dark .pz-chip {
+    color: #bfdbfe;
+    background: rgba(96, 165, 250, 0.15);
+    border-color: rgba(96, 165, 250, 0.3);
+}
+.pz--dark .pz-live {
+    background: linear-gradient(100deg, rgba(34, 197, 94, 0.2), rgba(34, 197, 94, 0.06));
+    border-color: rgba(74, 222, 128, 0.3);
+    border-left-color: #4ade80;
+}
+.pz--dark.pz-today .pz-row,
+.pz--dark .pz-row {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.1);
+}
+.pz--dark .pz-empty {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.15);
+}
+.pz--dark .pz-next {
+    background: linear-gradient(100deg, rgba(251, 191, 36, 0.2), rgba(251, 191, 36, 0.07));
+    border-color: rgba(251, 191, 36, 0.3);
+    color: #fff;
+}
+.pz--dark .pz-tile {
+    color: #fff;
+    box-shadow: 0 12px 26px -16px rgba(0, 0, 0, 0.6);
+}
+.pz--dark .pz-tile--blue {
+    background: linear-gradient(145deg, rgba(56, 189, 248, 0.22), rgba(11, 18, 32, 0.9));
+    border-color: rgba(56, 189, 248, 0.35);
+}
+.pz--dark .pz-tile--purple {
+    background: linear-gradient(145deg, rgba(167, 139, 250, 0.24), rgba(11, 18, 32, 0.9));
+    border-color: rgba(167, 139, 250, 0.35);
+}
+.pz--dark .pz-tile--green {
+    background: linear-gradient(145deg, rgba(52, 211, 153, 0.22), rgba(11, 18, 32, 0.9));
+    border-color: rgba(52, 211, 153, 0.35);
+}
+.pz--dark .pz-tile--peach {
+    background: linear-gradient(145deg, rgba(251, 191, 36, 0.22), rgba(11, 18, 32, 0.9));
+    border-color: rgba(251, 191, 36, 0.35);
 }
 
 /* ===== Card effects =====

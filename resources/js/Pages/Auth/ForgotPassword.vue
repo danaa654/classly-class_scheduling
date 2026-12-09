@@ -64,7 +64,7 @@ const isDark = computed(() => theme.value === 'dark');
 
             <!-- ============ Card, pulled up over the wave ============ -->
             <div class="relative z-10 mx-auto -mt-44 w-full max-w-md px-6 pb-20 sm:-mt-56">
-                <AuthFlipCard initial-face="forgot-password" :is-dark="isDark" :forgot-status="status" />
+                <AuthFlipCard initial-face="forgot-password" :is-dark="isDark" :forgot-status="status" :hang="false" />
             </div>
         </div>
     </div>

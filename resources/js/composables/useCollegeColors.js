@@ -61,6 +61,24 @@ export function collegeSolidStyle(hex) {
     };
 }
 
+/**
+ * Accent palette for a college-colored header (My Schedule nametag). Returned
+ * as CSS custom properties so the stylesheet can stay theme-agnostic.
+ */
+export function collegeAccentVars(hex) {
+    const rgb = toRgb(hex);
+    return {
+        '--nt-base': rgbStr(rgb),
+        '--nt-light': rgbStr(mix(rgb, [255, 255, 255], 0.25)),
+        '--nt-deep': rgbStr(mix(rgb, [0, 0, 0], 0.5)),
+        '--nt-deeper': rgbStr(mix(rgb, [0, 0, 0], 0.68)),
+        '--nt-ink': rgbStr(mix(rgb, [0, 0, 0], 0.7)),
+        '--nt-tint': rgba(rgb, 0.2),
+        '--nt-wash': rgba(rgb, 0.14),
+        '--nt-on': luminance(rgb) > 0.6 ? '#1F2937' : '#FFFFFF',
+    };
+}
+
 export function useCollegeColors() {
     const page = usePage();
     const colors = computed(() => page.props.collegeColors ?? {});

@@ -6,6 +6,7 @@ import Password from 'primevue/password';
 import Button from 'primevue/button';
 import Message from 'primevue/message';
 import ThemeToggle from '@/Components/ThemeToggle.vue';
+import IdCardShell from '@/Components/IdCardShell.vue';
 import { useTheme } from '@/composables/useTheme';
 
 /**
@@ -15,7 +16,8 @@ import { useTheme } from '@/composables/useTheme';
  * Security password policy and marks the account as set up.
  *
  * Visual twin of the Login page: same campus photo, blurred schedule
- * preview, dots/rings, waves and neon-bordered card.
+ * preview, dots/rings and waves, with the card drawn as the same ID
+ * (IdCardShell + lanyard) the Login uses.
  */
 const props = defineProps({
     email: { type: String, default: '' },
@@ -45,6 +47,16 @@ const inputClass = computed(() =>
     isDark.value
         ? '!text-white placeholder:!text-slate-500'
         : '!text-[#1E293B] placeholder:!text-slate-400'
+);
+
+// Static lanyard print (decorative), same as the Login card.
+const laceText = 'CLASSLY • '.repeat(8);
+
+// Flat, ID-style field box (same as the Login card).
+const fieldClass = computed(() =>
+    isDark.value
+        ? '!rounded-lg !border !border-white/15 !bg-white/5'
+        : '!rounded-lg !border !border-slate-300 !bg-slate-50'
 );
 
 // School branding footer (Settings → General), same as the Login card.
@@ -138,38 +150,30 @@ const ghostChipAt = (d, s) => ghostChips.find((x) => x.d === d && x.s === s);
             <ThemeToggle />
         </div>
 
-        <!-- Card, centered in the viewport. Only scrolls internally on short screens -->
-        <div class="relative z-10 flex h-full w-full overflow-y-auto px-6 pb-4 pt-16">
-            <div class="m-auto w-full max-w-md sm:max-w-lg">
-                <div class="neu-card neu-spotlight neon-border rounded-3xl" style="--neon-color: #22C55E;">
-                    <div class="rounded-3xl p-6 transition-colors duration-300">
-                        <!-- Brand head (same as Login) -->
-                        <div class="invite-head mb-3 flex flex-col items-center text-center">
-                            <span
-                                class="invite-logo neu-inset neu-glow mb-2 flex h-16 w-16 items-center justify-center rounded-full"
-                                :style="{ '--neu-glow-color': isDark ? 'rgba(56, 189, 248, 0.35)' : 'rgba(37, 99, 235, 0.3)' }"
-                            >
-                                <img src="/logo.png" alt="CLASSLY" class="h-10 w-10" />
-                            </span>
-                            <h1 class="text-xl font-extrabold tracking-tight" :class="isDark ? 'text-white' : 'text-[#1E293B]'">CLASSLY</h1>
-                            <p class="invite-tagline mt-0.5 text-xs font-medium text-[#2563EB]" :class="isDark && '!text-[#5B9CFF]'">
-                                Class Scheduling and Management System
-                            </p>
-                        </div>
+        <!-- ID card, centered in the viewport. Only scrolls internally on short screens -->
+        <div class="relative z-10 flex h-full w-full overflow-y-auto overflow-x-hidden px-6 pb-4 pt-16">
+            <div class="m-auto w-full max-w-[24rem]">
+                <div class="id-swing">
+                    <!-- Lanyard -->
+                    <div class="id-lace" aria-hidden="true">
+                        <span class="id-lace__text">{{ laceText }}</span>
+                    </div>
+                    <span class="id-clip" aria-hidden="true"></span>
 
+                    <IdCardShell :is-dark="isDark" :badge="valid ? 'Account Activation' : 'Link Expired'">
                         <!-- Link expired / already used -->
                         <template v-if="!valid">
-                            <h2 class="text-xl font-bold" :class="isDark ? 'text-white' : 'text-[#1E293B]'">This link can't be used</h2>
-                            <p class="mt-2 text-sm" :class="isDark ? 'text-slate-300' : 'text-slate-500'">
+                            <h2 class="text-lg font-bold leading-tight" :class="isDark ? 'text-white' : 'text-[#1E293B]'">This link can't be used</h2>
+                            <p class="mt-1 text-xs leading-relaxed" :class="isDark ? 'text-slate-300' : 'text-slate-500'">
                                 The invitation link has expired or was already used. If you already set your password, log in
-                                below (use <strong>Forgot password?</strong> if you've forgotten it). Otherwise, ask the
+                                (use <strong>Forgot password?</strong> if you've forgotten it). Otherwise, ask the
                                 Registrar's office to send you a new invitation.
                             </p>
-                            <Link :href="route('login')" class="mt-6 block">
+                            <Link :href="route('login')" class="mt-4 block">
                                 <Button
                                     type="button"
                                     label="Go to login"
-                                    class="!w-full !border-[#2563EB] !bg-[#2563EB]"
+                                    class="!w-full !rounded-lg !border-[#2563EB] !bg-[#2563EB] !font-bold !tracking-wide"
                                     size="large"
                                 />
                             </Link>
@@ -177,12 +181,12 @@ const ghostChipAt = (d, s) => ghostChips.find((x) => x.d === d && x.s === s);
 
                         <!-- Set password -->
                         <template v-else>
-                            <h2 class="text-xl font-bold" :class="isDark ? 'text-white' : 'text-[#1E293B]'">Set your password</h2>
-                            <p class="mt-1 text-sm" :class="isDark ? 'text-slate-300' : 'text-slate-500'">
+                            <h2 class="text-lg font-bold leading-tight" :class="isDark ? 'text-white' : 'text-[#1E293B]'">Set your password</h2>
+                            <p class="mt-0.5 text-xs" :class="isDark ? 'text-slate-300' : 'text-slate-500'">
                                 Welcome! Choose a password to activate your CLASSLY account.
                             </p>
 
-                            <form class="mt-4 flex flex-col gap-3" @submit.prevent="submit">
+                            <form class="invite-form mt-4 flex flex-col gap-3" @submit.prevent="submit">
                                 <Message
                                     v-if="form.errors.email"
                                     severity="error"
@@ -193,48 +197,46 @@ const ghostChipAt = (d, s) => ghostChips.find((x) => x.d === d && x.s === s);
                                 </Message>
 
                                 <div class="flex flex-col gap-1.5">
-                                    <label for="email" class="text-sm font-medium" :class="isDark ? 'text-slate-200' : 'text-slate-700'">Email</label>
+                                    <label for="email" class="id-label" :class="{ 'id-label--dark': isDark }">Email</label>
                                     <InputText
                                         id="email"
                                         v-model="form.email"
                                         type="email"
                                         readonly
                                         autocomplete="username"
-                                        :class="['w-full neu-inset !rounded-xl !border-none', inputClass]"
+                                        :class="['w-full', fieldClass, inputClass, 'invite-readonly']"
                                     />
                                 </div>
 
                                 <div class="flex flex-col gap-1.5">
-                                    <label for="password" class="text-sm font-medium" :class="isDark ? 'text-slate-200' : 'text-slate-700'">New Password</label>
+                                    <label for="password" class="id-label" :class="{ 'id-label--dark': isDark }">New Password</label>
                                     <Password
                                         id="password"
                                         v-model="form.password"
                                         toggleMask
                                         :feedback="false"
                                         autocomplete="new-password"
-                                        :inputClass="['w-full neu-inset !rounded-xl !border-none', inputClass]"
+                                        :inputClass="['w-full', fieldClass, inputClass]"
                                         class="w-full"
                                         :invalid="!!form.errors.password"
                                         placeholder="••••••••"
                                         autofocus
                                     />
-                                    <small v-if="policyDescription" :class="isDark ? 'text-slate-400' : 'text-slate-500'">{{ policyDescription }}</small>
+                                    <small v-if="policyDescription" class="text-[11px] leading-snug" :class="isDark ? 'text-slate-400' : 'text-slate-500'">{{ policyDescription }}</small>
                                     <small v-if="form.errors.password" class="text-red-400">
                                         {{ form.errors.password }}
                                     </small>
                                 </div>
 
                                 <div class="flex flex-col gap-1.5">
-                                    <label for="password_confirmation" class="text-sm font-medium" :class="isDark ? 'text-slate-200' : 'text-slate-700'">
-                                        Confirm New Password
-                                    </label>
+                                    <label for="password_confirmation" class="id-label" :class="{ 'id-label--dark': isDark }">Confirm New Password</label>
                                     <Password
                                         id="password_confirmation"
                                         v-model="form.password_confirmation"
                                         :feedback="false"
                                         toggleMask
                                         autocomplete="new-password"
-                                        :inputClass="['w-full neu-inset !rounded-xl !border-none', inputClass]"
+                                        :inputClass="['w-full', fieldClass, inputClass]"
                                         class="w-full"
                                         :invalid="!!form.errors.password_confirmation"
                                         placeholder="••••••••"
@@ -247,18 +249,19 @@ const ghostChipAt = (d, s) => ghostChips.find((x) => x.d === d && x.s === s);
                                 <Button
                                     type="submit"
                                     label="Set password"
-                                    class="!w-full !border-[#2563EB] !bg-[#2563EB]"
+                                    class="!w-full !rounded-lg !border-[#2563EB] !bg-[#2563EB] !font-bold !tracking-wide"
+                                    size="large"
                                     :loading="form.processing"
                                 />
                             </form>
                         </template>
-                    </div>
+                    </IdCardShell>
                 </div>
 
                 <!-- School branding footer (Settings → General) -->
                 <p
                     v-if="schoolBranding.name"
-                    class="mt-2 text-center text-xs"
+                    class="mt-3 text-center text-xs"
                     :class="isDark ? 'text-slate-500' : 'text-slate-400'"
                 >
                     &copy; 2026 {{ schoolBranding.name }} — by Classly @ DJS
@@ -269,20 +272,100 @@ const ghostChipAt = (d, s) => ghostChips.find((x) => x.d === d && x.s === s);
 </template>
 
 <style scoped>
-/* Very short viewports (small laptops, landscape phones): tighten further so
-   the card still fits on one screen without scrolling. */
-@media (max-height: 760px) {
-    .invite-tagline {
-        display: none;
-    }
-    .invite-logo {
-        height: 3rem;
-        width: 3rem;
-        margin-bottom: 0.25rem;
-    }
-    .invite-logo > img {
-        height: 1.75rem;
-        width: 1.75rem;
+/* ID-style field labels: tiny uppercase caption above each field (same as Login) */
+.id-label {
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #64748b;
+}
+.id-label--dark {
+    color: #94a3b8;
+}
+
+/* The email is locked (comes from the invitation), so it reads a little flatter */
+.invite-readonly {
+    opacity: 0.85;
+    cursor: default;
+}
+
+/* ---- Lanyard (static), same as the Login card ---------------------------- */
+.id-swing {
+    position: relative;
+}
+
+.id-lace {
+    position: absolute;
+    left: 50%;
+    top: -320px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.7rem;
+    height: calc(320px + 0.9rem);
+    margin-left: -0.85rem;
+    overflow: hidden;
+    user-select: none;
+    background:
+        linear-gradient(
+            90deg,
+            transparent 0 8%,
+            rgba(255, 255, 255, 0.6) 8% 10%,
+            transparent 10% 90%,
+            rgba(255, 255, 255, 0.6) 90% 92%,
+            transparent 92%
+        ),
+        linear-gradient(90deg, #1b2cc1, #2563eb 50%, #1b2cc1);
+    box-shadow: 0 0 6px rgba(2, 30, 84, 0.35);
+}
+
+.id-lace__text {
+    font-size: 0.55rem;
+    font-weight: 800;
+    letter-spacing: 0.35em;
+    line-height: 1.7rem;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.85);
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+}
+
+/* Metal clip where the lace meets the card slot */
+.id-clip {
+    position: absolute;
+    left: 50%;
+    top: 0.3rem;
+    z-index: 6;
+    width: 1.55rem;
+    height: 1.3rem;
+    margin-left: -0.775rem;
+    border-radius: 0.3rem 0.3rem 0.45rem 0.45rem;
+    background: linear-gradient(180deg, #f1f5f9, #94a3b8 55%, #cbd5e1);
+    box-shadow:
+        0 2px 4px rgba(0, 0, 0, 0.35),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+
+.id-clip::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 0.25rem;
+    width: 0.45rem;
+    height: 0.45rem;
+    margin-left: -0.225rem;
+    border-radius: 50%;
+    background: rgba(15, 23, 42, 0.55);
+    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.6);
+}
+
+/* Compact mode: tighten the form on short viewports so the ID fits on one screen */
+@media (max-height: 860px) {
+    .invite-form {
+        margin-top: 0.6rem;
+        gap: 0.55rem;
     }
 }
-</style>    
+</style>
